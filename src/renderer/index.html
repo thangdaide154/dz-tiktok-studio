@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>DZ Tiktok Studio - Design by Thắng Đại Đế</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">
+          <img src="assets/app-icon.png" alt="DZ Group" />
+        </div>
+        <div>
+          <div class="brand-name">DZ Tiktok Studio</div>
+          <div class="brand-sub">design by Thắng Đại Đế</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="batch">
+          <span class="nav-icon">⬇</span>
+          <span>Tải Link / Hàng Loạt</span>
+        </button>
+        <button class="nav-btn" data-tab="channel">
+          <span class="nav-icon">📺</span>
+          <span>Quét Kênh / User</span>
+        </button>
+        <button class="nav-btn" data-tab="channelIds">
+          <span class="nav-icon">🎯</span>
+          <span>Tải Kênh + ID</span>
+        </button>
+        <button class="nav-btn" data-tab="queue">
+          <span class="nav-icon">⚡</span>
+          <span>Hàng Đợi Tải</span>
+          <span id="queue-badge" class="badge hidden">0</span>
+        </button>
+        <button class="nav-btn" data-tab="settings">
+          <span class="nav-icon">⚙</span>
+          <span>Cài Đặt</span>
+        </button>
+        <button class="nav-btn" data-tab="support">
+          <span class="nav-icon">☕</span>
+          <span>Ủng hộ tác giả</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="engine-status" id="sidebar-engine-status">
+          <div class="status-row">
+            <span class="dot dot-warn" id="dot-ytdlp"></span>
+            <span id="label-ytdlp">yt-dlp: Đang kiểm tra...</span>
+          </div>
+          <div class="status-row">
+            <span class="dot dot-warn" id="dot-ffmpeg"></span>
+            <span id="label-ffmpeg">ffmpeg: Đang kiểm tra...</span>
+          </div>
+        </div>
+        <button class="btn btn-secondary btn-full" id="btn-open-download-dir">
+          📂 Mở Thư Mục Lưu
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- TAB 1: BATCH LINKS -->
+      <section id="tab-batch" class="tab-panel active">
+        <header class="panel-header">
+          <div>
+            <h1>Tải Video TikTok Theo Link</h1>
+            <p class="subtitle">Hỗ trợ tải 1 video hoặc hàng loạt nhiều link cùng lúc (mỗi dòng 1 link).</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <button class="btn btn-ghost" id="btn-paste-clipboard">📋 Dán Clipboard</button>
+              <button class="btn btn-ghost" id="btn-import-txt">📄 Nhập từ .txt</button>
+              <button class="btn btn-ghost" id="btn-clear-links">🗑 Xóa</button>
+            </div>
+            <div class="toolbar-right">
+              <label class="inline-label" for="batch-format">Định dạng:</label>
+              <select id="batch-format" class="select">
+                <option value="nowm">MP4 Cao nhất (Không Watermark)</option>
+                <option value="nowm_2k">MP4 2K / 1440p (Không WM - Nếu có)</option>
+                <option value="nowm_1080">MP4 1080p Full HD (Không WM)</option>
+                <option value="nowm_720">MP4 720p HD (Không WM)</option>
+                <option value="wm">MP4 Có Watermark (Gốc)</option>
+                <option value="mp3">Chỉ Âm Thanh (MP3)</option>
+              </select>
+            </div>
+          </div>
+
+          <textarea
+            id="batch-textarea"
+            class="textarea"
+            rows="7"
+            placeholder="Dán các link TikTok vào đây, mỗi dòng 1 link...&#10;Ví dụ:&#10;https://www.tiktok.com/@tiktok/video/7106594312292453675&#10;https://vt.tiktok.com/ZSxxxxxxx/"
+          ></textarea>
+
+          <div class="action-bar">
+            <span id="batch-count-hint" class="muted">0 link hợp lệ</span>
+            <div class="action-buttons">
+              <button class="btn btn-secondary" id="btn-inspect-links">🔍 Phân Tích Trước</button>
+              <button class="btn btn-primary" id="btn-download-now">⬇ Tải Ngay Tất Cả</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="batch-preview-wrap" class="card hidden">
+          <div class="preview-header">
+            <div class="preview-title">
+              <h3>Kết quả phân tích (<span id="batch-preview-count">0</span>)</h3>
+              <span id="batch-preview-errors" class="error-hint hidden"></span>
+            </div>
+            <div class="preview-actions">
+              <select id="batch-grid-cols" class="select select-sm" title="Số cột hiển thị dạng lưới">
+                <option value="auto">Tự động</option>
+                <option value="2">2 cột</option>
+                <option value="3">3 cột</option>
+                <option value="4" selected>4 cột</option>
+                <option value="5">5 cột</option>
+                <option value="6">6 cột</option>
+              </select>
+              <button class="btn btn-ghost btn-sm" id="btn-batch-select-all">Chọn tất cả</button>
+              <button class="btn btn-ghost btn-sm" id="btn-batch-deselect-all">Bỏ chọn</button>
+              <button class="btn btn-primary btn-sm" id="btn-batch-download-selected">⬇ Tải Mục Đã Chọn</button>
+            </div>
+          </div>
+          <div id="batch-preview-list" class="video-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CHANNEL SCANNER -->
+      <section id="tab-channel" class="tab-panel">
+        <header class="panel-header">
+          <div>
+            <h1>Quét & Tải Video Kênh TikTok</h1>
+            <p class="subtitle">Nhập @username hoặc link trang cá nhân TikTok để lấy danh sách video của kênh.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="channel-form">
+            <input
+              type="text"
+              id="channel-input"
+              class="input flex-1"
+              placeholder="Ví dụ: @vtv24news hoặc https://www.tiktok.com/@vtv24news"
+            />
+            <select id="channel-limit" class="select">
+              <option value="20">Tối đa 20 video</option>
+              <option value="50" selected>Tối đa 50 video</option>
+              <option value="100">Tối đa 100 video</option>
+              <option value="200">Tối đa 200 video</option>
+              <option value="0">Tất cả video</option>
+            </select>
+            <select id="channel-format" class="select">
+              <option value="nowm">MP4 Cao nhất (Không WM)</option>
+              <option value="nowm_2k">MP4 2K / 1440p (Nếu có)</option>
+              <option value="nowm_1080">MP4 1080p Full HD</option>
+              <option value="nowm_720">MP4 720p HD</option>
+              <option value="wm">MP4 Có Watermark</option>
+              <option value="mp3">Chỉ Âm Thanh (MP3)</option>
+            </select>
+            <button class="btn btn-primary" id="btn-scan-channel">🔎 Quét Kênh</button>
+          </div>
+          <div id="scan-status" class="scan-status hidden"></div>
+        </div>
+
+        <div id="channel-results-wrap" class="card hidden">
+          <div class="preview-header">
+            <div class="preview-title">
+              <h3>Kênh <span id="channel-result-name"></span> (<span id="channel-result-count">0</span> video)</h3>
+              <span id="channel-engine-badge" class="pill"></span>
+            </div>
+            <div class="preview-actions">
+              <div class="view-toggle" id="channel-view-toggle">
+                <button class="view-toggle-btn active" data-view="grid" type="button">⊞ Lưới</button>
+                <button class="view-toggle-btn" data-view="list" type="button">☰ Danh sách</button>
+              </div>
+              <select id="channel-grid-cols" class="select select-sm" title="Số cột hiển thị dạng lưới">
+                <option value="auto">Tự động</option>
+                <option value="2">2 cột</option>
+                <option value="3">3 cột</option>
+                <option value="4" selected>4 cột</option>
+                <option value="5">5 cột</option>
+                <option value="6">6 cột</option>
+              </select>
+              <input type="text" id="channel-filter" class="input input-sm" placeholder="Lọc theo tiêu đề..." />
+              <button class="btn btn-ghost btn-sm" id="btn-channel-select-all">Chọn tất cả</button>
+              <button class="btn btn-ghost btn-sm" id="btn-channel-deselect-all">Bỏ chọn</button>
+              <button class="btn btn-primary btn-sm" id="btn-channel-download-selected">⬇ Tải (0) Video</button>
+            </div>
+          </div>
+          <div id="channel-video-grid" class="video-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2B: CHANNEL + VIDEO IDS -->
+      <section id="tab-channelIds" class="tab-panel">
+        <header class="panel-header">
+          <div>
+            <h1>Tải Video Theo Kênh &amp; ID</h1>
+            <p class="subtitle">Nhập link kênh (hoặc @username) và danh sách các ID video muốn tải để quét ra video và tải về.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="channel-form">
+            <input
+              type="text"
+              id="idscan-channel"
+              class="input flex-1"
+              placeholder="Link kênh hoặc @username (Ví dụ: https://www.tiktok.com/@dupapaya hoặc @dupapaya)"
+            />
+            <select id="idscan-format" class="select">
+              <option value="nowm">MP4 Cao nhất (Không Watermark)</option>
+              <option value="nowm_2k">MP4 2K / 1440p (Không WM - Nếu có)</option>
+              <option value="nowm_1080">MP4 1080p Full HD (Không WM)</option>
+              <option value="nowm_720">MP4 720p HD (Không WM)</option>
+              <option value="wm">MP4 Có Watermark (Gốc)</option>
+              <option value="mp3">Chỉ Âm Thanh (MP3)</option>
+            </select>
+          </div>
+
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <button class="btn btn-ghost" id="btn-idscan-paste" type="button">📋 Dán ID</button>
+              <button class="btn btn-ghost" id="btn-idscan-import" type="button">📄 Nhập ID từ .txt</button>
+              <button class="btn btn-ghost" id="btn-idscan-clear" type="button">🗑 Xóa</button>
+            </div>
+            <span id="idscan-count-hint" class="muted">0 ID hợp lệ</span>
+          </div>
+
+          <textarea
+            id="idscan-ids"
+            class="textarea"
+            rows="6"
+            placeholder="Nhập các ID video cần tải (mỗi dòng 1 ID, hoặc cách nhau bằng dấu phẩy / khoảng trắng)...&#10;Ví dụ:&#10;7716571722404646162&#10;7716571354086280466"
+          ></textarea>
+
+          <div class="action-bar">
+            <span class="muted">Hệ thống sẽ ghép tự động dạng tiktok.com/@kênh/video/ID</span>
+            <div class="action-buttons">
+              <button class="btn btn-secondary" id="btn-idscan-scan" type="button">🔎 Quét Video Theo ID</button>
+              <button class="btn btn-primary" id="btn-idscan-download-now" type="button">⬇ Tải Ngay Theo ID</button>
+            </div>
+          </div>
+
+          <div id="idscan-status" class="scan-status hidden"></div>
+        </div>
+
+        <div id="idscan-results-wrap" class="card hidden">
+          <div class="preview-header">
+            <div class="preview-title">
+              <h3>Video đã quét (<span id="idscan-result-count">0</span>)</h3>
+              <span id="idscan-error-hint" class="error-hint hidden"></span>
+            </div>
+            <div class="preview-actions">
+              <div class="view-toggle" id="idscan-view-toggle">
+                <button class="view-toggle-btn active" data-view="grid" type="button">⊞ Lưới</button>
+                <button class="view-toggle-btn" data-view="list" type="button">☰ Danh sách</button>
+              </div>
+              <select id="idscan-grid-cols" class="select select-sm" title="Số cột hiển thị dạng lưới">
+                <option value="auto">Tự động</option>
+                <option value="2">2 cột</option>
+                <option value="3">3 cột</option>
+                <option value="4" selected>4 cột</option>
+                <option value="5">5 cột</option>
+                <option value="6">6 cột</option>
+              </select>
+              <button class="btn btn-ghost btn-sm" id="btn-idscan-select-all" type="button">Chọn tất cả</button>
+              <button class="btn btn-ghost btn-sm" id="btn-idscan-deselect-all" type="button">Bỏ chọn</button>
+              <button class="btn btn-primary btn-sm" id="btn-idscan-download-selected" type="button">⬇ Tải (0) Video</button>
+            </div>
+          </div>
+          <div id="idscan-video-grid" class="video-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: DOWNLOAD QUEUE -->
+      <section id="tab-queue" class="tab-panel">
+        <header class="panel-header row-between">
+          <div>
+            <h1>Hàng Đợi & Tiến Trình Tải</h1>
+            <p class="subtitle">Theo dõi trạng thái, tốc độ tải và mở file trực tiếp.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-ghost" id="btn-clear-finished">🧹 Dọn Đã Xong</button>
+            <button class="btn btn-danger-ghost" id="btn-cancel-all">⏹ Hủy Tất Cả</button>
+          </div>
+        </header>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">Tổng</div>
+            <div class="stat-value" id="stat-total">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Đang tải</div>
+            <div class="stat-value text-cyan" id="stat-downloading">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Đang chờ</div>
+            <div class="stat-value" id="stat-queued">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Hoàn thành</div>
+            <div class="stat-value text-green" id="stat-done">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Lỗi</div>
+            <div class="stat-value text-red" id="stat-error">0</div>
+          </div>
+        </div>
+
+        <div id="queue-list" class="queue-list">
+          <div class="empty-state">Chưa có video nào trong hàng đợi tải.</div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SETTINGS -->
+      <section id="tab-settings" class="tab-panel">
+        <header class="panel-header">
+          <div>
+            <h1>Cài Đặt Phần Mềm</h1>
+            <p class="subtitle">Tùy chỉnh thư mục lưu, tốc độ tải, cookies và cập nhật engine.</p>
+          </div>
+        </header>
+
+        <div class="settings-grid">
+          <div class="card">
+            <h3>Lưu trữ & Định dạng</h3>
+
+            <div class="form-group">
+              <label>Thư mục lưu mặc định</label>
+              <div class="input-row">
+                <input type="text" id="setting-download-dir" class="input flex-1" readonly />
+                <button class="btn btn-secondary" id="btn-pick-folder">Chọn Thư Mục</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="setting-default-format">Định dạng tải mặc định</label>
+              <select id="setting-default-format" class="select full-width">
+                <option value="nowm">MP4 Cao nhất (Không Watermark)</option>
+                <option value="nowm_2k">MP4 2K / 1440p (Không WM - Nếu có)</option>
+                <option value="nowm_1080">MP4 1080p Full HD (Không WM)</option>
+                <option value="nowm_720">MP4 720p HD (Không WM)</option>
+                <option value="wm">MP4 Có Watermark (Gốc)</option>
+                <option value="mp3">Chỉ Âm Thanh (MP3)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="setting-concurrency">Số video tải đồng thời (1 - 5)</label>
+              <input type="number" id="setting-concurrency" class="input" min="1" max="5" value="3" />
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="setting-ask-dir" />
+              <span>Hỏi nơi lưu (dùng mặc định hoặc chọn lại) mỗi khi bấm Tải</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="setting-author-subfolder" />
+              <span>Tự động tạo thư mục con theo tên kênh (@username)</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="setting-skip-existing" />
+              <span>Bỏ qua nếu video đã tồn tại trong thư mục</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="setting-fallback-api" />
+              <span>Bật Fallback API (TikWM) khi yt-dlp gặp lỗi</span>
+            </label>
+          </div>
+
+          <div class="card">
+            <h3>Cookies & Engine Tải Video</h3>
+
+            <div class="form-group">
+              <label for="setting-cookie-mode">Nguồn Cookies (dùng khi kênh bị giới hạn / cần đăng nhập)</label>
+              <select id="setting-cookie-mode" class="select full-width">
+                <option value="none">Không dùng Cookies (Mặc định)</option>
+                <option value="chrome">Lấy từ trình duyệt Google Chrome</option>
+                <option value="edge">Lấy từ trình duyệt Microsoft Edge</option>
+                <option value="file">Dùng file cookies.txt (Netscape)</option>
+              </select>
+            </div>
+
+            <div class="form-group hidden" id="cookie-file-group">
+              <label>Đường dẫn file cookies.txt</label>
+              <div class="input-row">
+                <input type="text" id="setting-cookie-file" class="input flex-1" readonly placeholder="Chưa chọn file..." />
+                <button class="btn btn-secondary" id="btn-pick-cookie-file">Chọn File</button>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="engine-box">
+              <div>
+                <div class="engine-title">yt-dlp Engine</div>
+                <div class="muted" id="setting-ytdlp-info">Đang kiểm tra...</div>
+              </div>
+              <button class="btn btn-secondary" id="btn-update-ytdlp">🔄 Cập Nhật yt-dlp</button>
+            </div>
+
+            <div class="engine-box">
+              <div>
+                <div class="engine-title">FFmpeg (Hỗ trợ MP3 & ghép video HD)</div>
+                <div class="muted" id="setting-ffmpeg-info">Đang kiểm tra...</div>
+              </div>
+            </div>
+
+            <div class="settings-save-bar">
+              <button class="btn btn-primary" id="btn-save-settings">💾 Lưu Cài Đặt</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: SUPPORT AUTHOR -->
+      <section id="tab-support" class="tab-panel">
+        <header class="panel-header">
+          <div>
+            <h1>Ủng Hộ Tác Giả &amp; Hỗ Trợ</h1>
+            <p class="subtitle">DZ Tiktok Studio • design by Thắng Đại Đế</p>
+          </div>
+        </header>
+
+        <div class="support-grid">
+          <div class="card support-info-card">
+            <h3>Lời Cảm Ơn &amp; Liên Hệ Admin</h3>
+            <p class="support-message">
+              Cảm ơn mọi người đã tin tưởng và sử dụng sản phẩm <strong>DZ Tiktok Studio</strong>!
+              Trong quá trình sử dụng, nếu gặp lỗi hoặc cần hỗ trợ, góp ý tính năng mới, vui lòng báo về cho admin phần mềm:
+            </p>
+
+            <div class="contact-list">
+              <div class="contact-item">
+                <div>
+                  <div class="contact-label">Zalo hỗ trợ</div>
+                  <div class="contact-value">0977.159.662</div>
+                </div>
+                <button class="btn btn-secondary btn-sm btn-copy" data-copy="0977159662" type="button">📋 Copy</button>
+              </div>
+
+              <div class="contact-item">
+                <div>
+                  <div class="contact-label">Email liên hệ</div>
+                  <div class="contact-value">Thangnq.dzgroup@gmail.com</div>
+                </div>
+                <button class="btn btn-secondary btn-sm btn-copy" data-copy="Thangnq.dzgroup@gmail.com" type="button">📋 Copy</button>
+              </div>
+            </div>
+
+            <div class="coffee-note">
+              ☕ Nếu cảm thấy phần mềm tiện ích và giúp ích cho công việc của bạn, xin vui lòng ủng hộ tác giả một cốc cà phê để có thêm động lực duy trì và phát triển thêm nhiều tính năng mới nhé! :)))
+            </div>
+          </div>
+
+          <div class="card support-qr-card">
+            <h3>Quét Mã QR Mời Cà Phê</h3>
+            <div class="qr-frame">
+              <img src="assets/qr-donate.jpg" alt="Mã QR VPBank NGO QUANG THANG" />
+            </div>
+            <div class="qr-meta">
+              <div class="qr-account-name">VPBank • NGO QUANG THANG</div>
+              <div class="qr-account-row">
+                <span>STK: <strong>0977159662</strong></span>
+                <button class="btn btn-ghost btn-sm btn-copy" data-copy="0977159662" type="button">📋 Copy STK</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal chọn nơi lưu trước khi tải -->
+  <div id="download-dir-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📂 Chọn Nơi Lưu Video</h3>
+        <span id="modal-download-summary" class="pill">0 video</span>
+      </div>
+      <p class="subtitle">Bạn muốn lưu vào thư mục mặc định hay chọn lại thư mục khác cho lượt tải này?</p>
+
+      <div class="form-group">
+        <label>Thư mục lưu đã chọn</label>
+        <div class="input-row">
+          <input type="text" id="modal-download-dir-input" class="input flex-1" readonly />
+          <button class="btn btn-secondary" id="btn-modal-browse-dir" type="button">📁 Chọn Lại...</button>
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="modal-save-as-default" />
+        <span>Đặt thư mục này làm mặc định cho các lần tải sau</span>
+      </label>
+
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="btn-modal-cancel" type="button">Hủy</button>
+        <button class="btn btn-secondary" id="btn-modal-use-default" type="button">📂 Tải Về Mặc Định</button>
+        <button class="btn btn-primary" id="btn-modal-confirm" type="button">⬇ Tải Về Thư Mục Này</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,596 @@
+const fs = require('fs');
+const path = require('path');
+const { spawn, execFile } = require('child_process');
+const { getYtdlpPath, getFfmpegPath } = require('./binaries');
+const fallbackApi = require('./fallbackApi');
+
+function isChannelUrl(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return false;
+  if (/^@?[a-zA-Z0-9._]+$/.test(raw)) return true;
+  try {
+    const parsed = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+    if (!/tiktok\.com$/i.test(parsed.hostname)) return false;
+    return /^\/@[a-zA-Z0-9._]+\/?$/.test(parsed.pathname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function normalizeChannelInput(input) {
+  const raw = String(input || '').trim();
+  if (!raw) throw new Error('Vui lòng nhập @username hoặc link kênh TikTok');
+
+  if (/^@?[a-zA-Z0-9._]+$/.test(raw)) {
+    const username = raw.replace(/^@+/, '');
+    return {
+      username,
+      url: `https://www.tiktok.com/@${username}`,
+    };
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+  } catch (_) {
+    throw new Error('Link kênh hoặc @username không hợp lệ');
+  }
+
+  const match = parsedUrl.pathname.match(/\/@([a-zA-Z0-9._]+)/);
+  if (!match) {
+    throw new Error('Không nhận diện được @username từ link kênh TikTok này');
+  }
+
+  const username = match[1];
+  return {
+    username,
+    url: `https://www.tiktok.com/@${username}`,
+  };
+}
+
+function parseUrlsFromText(text) {
+  const lines = String(text || '')
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const unique = [];
+  const seen = new Set();
+  for (const line of lines) {
+    const urlMatch = line.match(/https?:\/\/[^\s]+/i);
+    const candidate = urlMatch ? urlMatch[0] : line;
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      unique.push(candidate);
+    }
+  }
+  return unique;
+}
+
+function parseIdsFromText(text) {
+  const tokens = String(text || '')
+    .split(/[\r\n,;\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const unique = [];
+  const seen = new Set();
+  for (const token of tokens) {
+    const videoMatch = token.match(/\/video\/(\d{8,25})/);
+    const idMatch = videoMatch ? videoMatch[1] : token.match(/^(\d{8,25})$/)?.[1];
+    if (idMatch && !seen.has(idMatch)) {
+      seen.add(idMatch);
+      unique.push(idMatch);
+    }
+  }
+  return unique;
+}
+
+function buildChannelIdUrls(channelInput, idsText) {
+  const { username } = normalizeChannelInput(channelInput);
+  const ids = parseIdsFromText(idsText);
+  if (!ids.length) {
+    throw new Error('Không tìm thấy ID video hợp lệ (mỗi ID là dãy số TikTok)');
+  }
+  return {
+    username,
+    items: ids.map((id) => ({
+      id,
+      author: username,
+      authorName: username,
+      title: `TikTok @${username} [${id}]`,
+      url: `https://www.tiktok.com/@${username}/video/${id}`,
+    })),
+  };
+}
+
+async function scanChannelByIds(channelInput, idsText, settings, onProgress = null) {
+  const { username, items } = buildChannelIdUrls(channelInput, idsText);
+  const results = new Array(items.length);
+  const errors = [];
+  let completed = 0;
+  let nextIdx = 0;
+  const workerCount = Math.min(3, items.length);
+
+  async function worker() {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      const target = items[idx];
+      try {
+        const info = await inspectUrl(target.url, settings);
+        results[idx] = {
+          ...info,
+          author: info.author && !/^\d+$/.test(info.author) ? info.author : username,
+        };
+      } catch (err) {
+        errors.push({ id: target.id, url: target.url, error: err.message });
+      } finally {
+        completed += 1;
+        if (onProgress) {
+          onProgress(`Đang quét ${completed}/${items.length} ID trên kênh @${username}...`);
+        }
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  return {
+    username,
+    results: results.filter(Boolean),
+    errors,
+  };
+}
+
+function buildCookieArgs(settings) {
+  if (!settings || settings.cookieMode === 'none') return [];
+  if (settings.cookieMode === 'chrome') return ['--cookies-from-browser', 'chrome'];
+  if (settings.cookieMode === 'edge') return ['--cookies-from-browser', 'edge'];
+  if (settings.cookieMode === 'file' && settings.cookieFilePath && fs.existsSync(settings.cookieFilePath)) {
+    return ['--cookies', settings.cookieFilePath];
+  }
+  return [];
+}
+
+function killProcessTree(child) {
+  if (!child || child.killed) return;
+  if (process.platform === 'win32' && child.pid) {
+    execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+  } else {
+    try {
+      child.kill('SIGTERM');
+    } catch (_) {}
+  }
+}
+
+function runYtdlpJson(args, timeoutMs = 60000) {
+  const ytdlpPath = getYtdlpPath();
+  if (!fs.existsSync(ytdlpPath)) {
+    return Promise.reject(new Error(`Không tìm thấy yt-dlp.exe tại ${ytdlpPath}`));
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(ytdlpPath, args, {
+      windowsHide: true,
+      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+    });
+
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      killProcessTree(child);
+      reject(new Error('Quá thời gian chờ phản hồi từ yt-dlp'));
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        return reject(new Error(stderr.trim() || `yt-dlp thoát với mã ${code}`));
+      }
+      try {
+        const parsed = JSON.parse(stdout);
+        resolve(parsed);
+      } catch (err) {
+        reject(new Error(`Không đọc được JSON từ yt-dlp: ${err.message}`));
+      }
+    });
+  });
+}
+
+function mapYtdlpEntry(entry, fallbackAuthor = '') {
+  const id = String(entry.id || entry.display_id || '');
+  let url = entry.webpage_url || entry.url || '';
+  const urlHandleMatch = String(url).match(/\/@([a-zA-Z0-9._]+)/);
+  const handleFromUrl = urlHandleMatch ? urlHandleMatch[1] : '';
+
+  const nonNumericCandidate = [
+    fallbackAuthor,
+    handleFromUrl,
+    entry.uploader,
+    entry.channel,
+    entry.creator,
+    entry.uploader_id,
+  ]
+    .map((v) => String(v || '').replace(/^@+/, '').trim())
+    .find((v) => v && !/^\d+$/.test(v));
+
+  const author = nonNumericCandidate || String(entry.uploader_id || 'unknown').replace(/^@+/, '');
+
+  if (url && !/^https?:\/\//i.test(url) && id && author) {
+    url = `https://www.tiktok.com/@${author}/video/${id}`;
+  } else if (!url && id && author) {
+    url = `https://www.tiktok.com/@${author}/video/${id}`;
+  }
+
+  let thumbnail = null;
+  if (Array.isArray(entry.thumbnails) && entry.thumbnails.length > 0) {
+    const coverThumb =
+      entry.thumbnails.find((t) => t && t.id === 'cover' && t.url) ||
+      entry.thumbnails.find((t) => t && t.id === 'dynamicCover' && t.url) ||
+      entry.thumbnails.find((t) => t && t.url);
+    thumbnail = coverThumb ? coverThumb.url : null;
+  }
+  if (!thumbnail) {
+    thumbnail = entry.thumbnail || null;
+  }
+
+  return {
+    id,
+    url,
+    title: entry.title || entry.fulltitle || entry.description || `TikTok ${id}`,
+    author,
+    authorName: entry.uploader || entry.channel || author,
+    duration: Number(entry.duration) || 0,
+    thumbnail,
+    playCount: Number(entry.view_count) || 0,
+    diggCount: Number(entry.like_count) || 0,
+    source: 'yt-dlp',
+  };
+}
+
+async function inspectUrl(videoUrl, settings) {
+  const args = [
+    '--dump-single-json',
+    '--no-playlist',
+    '--no-warnings',
+    '--encoding',
+    'utf-8',
+    ...buildCookieArgs(settings),
+    videoUrl,
+  ];
+
+  try {
+    const data = await runYtdlpJson(args, 45000);
+    return mapYtdlpEntry(data);
+  } catch (ytdlpErr) {
+    if (settings?.useFallbackApi) {
+      return await fallbackApi.fetchVideoInfo(videoUrl);
+    }
+    throw ytdlpErr;
+  }
+}
+
+async function scanChannel(channelInput, limit = 50, settings, onProgress = null) {
+  const { username, url } = normalizeChannelInput(channelInput);
+  const args = [
+    '--flat-playlist',
+    '--dump-single-json',
+    '--no-warnings',
+    '--encoding',
+    'utf-8',
+    ...buildCookieArgs(settings),
+  ];
+
+  const numericLimit = Number(limit) || 0;
+  if (numericLimit > 0) {
+    args.push('--playlist-end', String(numericLimit));
+  }
+  args.push(url);
+
+  if (onProgress) onProgress(`Đang quét kênh @${username} bằng yt-dlp...`);
+
+  try {
+    const data = await runYtdlpJson(args, 120000);
+    const entries = Array.isArray(data.entries) ? data.entries : data.id ? [data] : [];
+    const videos = entries
+      .filter(Boolean)
+      .map((entry) => mapYtdlpEntry(entry, username))
+      .filter((v) => v.url);
+
+    if (videos.length > 0) {
+      return {
+        username,
+        engine: 'yt-dlp',
+        videos: numericLimit > 0 ? videos.slice(0, numericLimit) : videos,
+      };
+    }
+    throw new Error(`yt-dlp không tìm thấy video nào trên kênh @${username}`);
+  } catch (ytdlpErr) {
+    if (!settings?.useFallbackApi) {
+      throw ytdlpErr;
+    }
+    if (onProgress) {
+      onProgress(`yt-dlp gặp trở ngại (${ytdlpErr.message.slice(0, 60)}), chuyển sang Fallback API...`);
+    }
+    const videos = await fallbackApi.fetchUserPosts(username, numericLimit, (count) => {
+      if (onProgress) onProgress(`Đang quét qua Fallback API... đã thấy ${count} video`);
+    });
+    return {
+      username,
+      engine: 'tikwm',
+      videos,
+    };
+  }
+}
+
+function resolveTargetFolder(task, settings) {
+  const baseDir = task.downloadDir || settings.downloadDir;
+  if (settings.createAuthorSubfolder && task.author && task.author !== 'unknown') {
+    const safeAuthor = fallbackApi.sanitizeFileName(task.author).replace(/^@+/, '');
+    return path.join(baseDir, `@${safeAuthor}`);
+  }
+  return baseDir;
+}
+
+const RESOLUTION_MAP = {
+  nowm_2k: '1440',
+  nowm_1080: '1080',
+  nowm_720: '720',
+};
+
+function buildYtdlpDownloadArgs(task, targetDir, settings) {
+  const ffmpegPath = getFfmpegPath();
+  const format = task.format || settings.defaultFormat || 'nowm';
+  const args = [
+    '--newline',
+    '--progress',
+    '--no-playlist',
+    '--no-warnings',
+    '--windows-filenames',
+    '--encoding',
+    'utf-8',
+    '--print',
+    'after_move:filepath',
+    ...buildCookieArgs(settings),
+  ];
+
+  if (settings.skipExisting) {
+    args.push('--no-overwrites');
+  }
+
+  if (ffmpegPath) {
+    args.push('--ffmpeg-location', path.dirname(ffmpegPath));
+  }
+
+  if (format === 'mp3') {
+    if (!ffmpegPath) {
+      throw new Error('Cần FFmpeg để trích xuất âm thanh MP3');
+    }
+    args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
+  } else if (format === 'wm') {
+    args.push('-f', 'best[vcodec!=none][format_id*=download]/best[vcodec!=none]');
+    args.push('--merge-output-format', 'mp4');
+  } else {
+    // 'nowm' / 'nowm_2k' / 'nowm_1080' / 'nowm_720': require video+audio, avoid watermarked download_addr
+    args.push(
+      '-f',
+      'best[vcodec!=none][acodec!=none][format_id!*=download]/bv*[vcodec!=none][format_id!*=download]+ba/best[vcodec!=none]'
+    );
+    const targetRes = RESOLUTION_MAP[format];
+    if (targetRes) {
+      args.push('-S', `res:${targetRes}`);
+    }
+    args.push('--merge-output-format', 'mp4');
+  }
+
+  const outputTemplate = path.join(targetDir, '%(uploader,creator|tiktok)s - %(title).70B [%(id)s].%(ext)s');
+  args.push('-o', outputTemplate);
+  args.push(task.url);
+  return args;
+}
+
+function verifyFileHasVideoStream(filePath) {
+  const ffmpegPath = getFfmpegPath();
+  if (!ffmpegPath || !filePath || !fs.existsSync(filePath)) return Promise.resolve(true);
+
+  const ext = path.extname(filePath).toLowerCase();
+  if (['.mp3', '.m4a', '.aac', '.opus', '.wav', '.ogg'].includes(ext)) {
+    return Promise.resolve(false);
+  }
+
+  return new Promise((resolve) => {
+    execFile(ffmpegPath, ['-i', filePath], { timeout: 10000, windowsHide: true }, (_err, _stdout, stderr) => {
+      const info = String(stderr || '');
+      resolve(/Stream\s+#\d+:\d+.*Video:/i.test(info));
+    });
+  });
+}
+
+function downloadWithYtdlp(task, targetDir, settings, callbacks, cancelToken) {
+  const ytdlpPath = getYtdlpPath();
+  if (!fs.existsSync(ytdlpPath)) {
+    return Promise.reject(new Error(`Không tìm thấy yt-dlp.exe tại ${ytdlpPath}`));
+  }
+
+  let args;
+  try {
+    args = buildYtdlpDownloadArgs(task, targetDir, settings);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(ytdlpPath, args, {
+      windowsHide: true,
+      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+    });
+
+    cancelToken.onCancel = () => {
+      killProcessTree(child);
+    };
+
+    if (cancelToken.cancelled) {
+      killProcessTree(child);
+      return reject(new Error('CANCELLED'));
+    }
+
+    let stderrBuf = '';
+    let finalFilePath = null;
+    let lineBuf = '';
+
+    const handleLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+
+      const progMatch = trimmed.match(
+        /\[download\]\s+(\d+(?:\.\d+)?)%(?:\s+of\s+~?\s*([^\s]+))?(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/
+      );
+      if (progMatch) {
+        callbacks.onProgress?.({
+          percent: Math.min(100, parseFloat(progMatch[1]) || 0),
+          totalSize: progMatch[2] || '',
+          speed: progMatch[3] || '',
+          eta: progMatch[4] || '',
+        });
+        return;
+      }
+
+      if (trimmed.includes('has already been downloaded')) {
+        callbacks.onProgress?.({ percent: 100, speed: '', eta: '' });
+      }
+
+      if (/^[a-zA-Z]:\\/.test(trimmed) || trimmed.startsWith('\\\\')) {
+        if (fs.existsSync(trimmed)) {
+          finalFilePath = trimmed;
+        }
+      }
+    };
+
+    child.stdout.on('data', (chunk) => {
+      lineBuf += chunk.toString('utf8');
+      const parts = lineBuf.split(/\r?\n|\r/);
+      lineBuf = parts.pop() || '';
+      for (const p of parts) handleLine(p);
+    });
+
+    child.stderr.on('data', (chunk) => {
+      stderrBuf += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => reject(err));
+
+    child.on('close', async (code) => {
+      if (lineBuf) handleLine(lineBuf);
+      if (cancelToken.cancelled) {
+        return reject(new Error('CANCELLED'));
+      }
+      if (code === 0) {
+        const format = task.format || settings.defaultFormat || 'nowm';
+        if (format !== 'mp3' && finalFilePath && fs.existsSync(finalFilePath)) {
+          const hasVideo = await verifyFileHasVideoStream(finalFilePath);
+          if (!hasVideo) {
+            try {
+              fs.unlinkSync(finalFilePath);
+            } catch (_) {}
+            return reject(new Error('File từ yt-dlp không có phần hình (chỉ có âm thanh)'));
+          }
+        }
+        return resolve({
+          filePath: finalFilePath,
+          engine: 'yt-dlp',
+        });
+      }
+      reject(new Error(stderrBuf.trim() || `yt-dlp lỗi (mã ${code})`));
+    });
+  });
+}
+
+async function downloadWithFallback(task, targetDir, settings, callbacks, cancelToken) {
+  const format = task.format || settings.defaultFormat || 'nowm';
+  let info = task.directUrls ? task : null;
+  if (!info || !info.directUrls || !info.directUrls[format]) {
+    info = await fallbackApi.fetchVideoInfo(task.url);
+  }
+
+  const directUrl = info.directUrls?.[format] || info.directUrls?.nowm || info.directUrls?.wm;
+  if (!directUrl) {
+    throw new Error('Không tìm thấy link tải trực tiếp từ Fallback API');
+  }
+
+  const ext = format === 'mp3' ? 'mp3' : 'mp4';
+  const safeAuthor = fallbackApi.sanitizeFileName(info.author || task.author || 'tiktok');
+  const safeTitle = fallbackApi.sanitizeFileName(info.title || task.title || `video_${info.id}`);
+  const safeId = fallbackApi.sanitizeFileName(info.id || task.id || Date.now());
+  const fileName = `${safeAuthor} - ${safeTitle} [${safeId}].${ext}`;
+  const destPath = path.join(targetDir, fileName);
+
+  if (settings.skipExisting && fs.existsSync(destPath)) {
+    callbacks.onProgress?.({ percent: 100, speed: '', eta: '' });
+    return { filePath: destPath, engine: 'tikwm (đã có)' };
+  }
+
+  const controller = new AbortController();
+  cancelToken.onCancel = () => controller.abort();
+  if (cancelToken.cancelled) {
+    controller.abort();
+    throw new Error('CANCELLED');
+  }
+
+  try {
+    await fallbackApi.downloadDirectStream(directUrl, destPath, {
+      signal: controller.signal,
+      onProgress: (p) => callbacks.onProgress?.(p),
+    });
+    return {
+      filePath: destPath,
+      engine: 'tikwm',
+    };
+  } catch (err) {
+    if (cancelToken.cancelled || err.name === 'AbortError') {
+      throw new Error('CANCELLED');
+    }
+    throw err;
+  }
+}
+
+async function downloadTask(task, settings, callbacks, cancelToken) {
+  const targetDir = resolveTargetFolder(task, settings);
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  try {
+    return await downloadWithYtdlp(task, targetDir, settings, callbacks, cancelToken);
+  } catch (ytdlpErr) {
+    if (ytdlpErr.message === 'CANCELLED' || cancelToken.cancelled) {
+      throw ytdlpErr;
+    }
+    if (!settings.useFallbackApi) {
+      throw ytdlpErr;
+    }
+    callbacks.onStatusText?.('Thử lại qua Fallback API...');
+    return await downloadWithFallback(task, targetDir, settings, callbacks, cancelToken);
+  }
+}
+
+module.exports = {
+  isChannelUrl,
+  normalizeChannelInput,
+  parseUrlsFromText,
+  parseIdsFromText,
+  buildChannelIdUrls,
+  scanChannelByIds,
+  inspectUrl,
+  scanChannel,
+  downloadTask,
+};

@@ -1,0 +1,988 @@
+const state = {
+  settings: null,
+  batchItems: [],
+  batchSelected: new Set(),
+  channelItems: [],
+  channelSelected: new Set(),
+  channelFilter: '',
+  channelViewMode: 'grid', // 'grid' | 'list'
+  idScanItems: [],
+  idScanSelected: new Set(),
+  idScanViewMode: 'grid', // 'grid' | 'list'
+  gridCols: localStorage.getItem('tikdown_grid_cols') || '4',
+  queue: [],
+};
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatDuration(sec) {
+  const s = Math.round(Number(sec) || 0);
+  if (s <= 0) return '';
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function formatNumber(n) {
+  const num = Number(n) || 0;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  return num > 0 ? String(num) : '';
+}
+
+function showToast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 3500);
+}
+
+function switchTab(tabId) {
+  document.querySelectorAll('.nav-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tabId);
+  });
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === `tab-${tabId}`);
+  });
+}
+
+function parseLinksFromTextarea() {
+  const raw = document.getElementById('batch-textarea').value;
+  const lines = raw
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const unique = [];
+  const seen = new Set();
+  for (const line of lines) {
+    const match = line.match(/https?:\/\/[^\s]+/i);
+    const url = match ? match[0] : line;
+    if (/^https?:\/\//i.test(url) && !seen.has(url)) {
+      seen.add(url);
+      unique.push(url);
+    }
+  }
+  return unique;
+}
+
+function updateBatchHint() {
+  const urls = parseLinksFromTextarea();
+  document.getElementById('batch-count-hint').textContent = `${urls.length} link hợp lệ`;
+}
+
+function attachThumbFallbacks(container) {
+  container.querySelectorAll('img.thumb-img').forEach((img) => {
+    img.addEventListener('error', () => {
+      const parent = img.parentElement;
+      img.remove();
+      if (parent && !parent.querySelector('.thumb-placeholder')) {
+        const ph = document.createElement('div');
+        ph.className = 'thumb-placeholder';
+        ph.textContent = '🎬';
+        parent.prepend(ph);
+      }
+    });
+  });
+}
+
+function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode = 'grid', onQuickDownload = null) {
+  const container = document.getElementById(containerId);
+  if (!items.length) {
+    container.className = 'video-list-view';
+    container.innerHTML = '<div class="empty-state">Không có video phù hợp.</div>';
+    return;
+  }
+
+  if (viewMode === 'list') {
+    container.className = 'video-list-view';
+    container.style.gridTemplateColumns = '';
+    container.innerHTML = items
+      .map((item, idx) => {
+        const key = item.url || String(idx);
+        const isSelected = selectedSet.has(key);
+        const dur = formatDuration(item.duration);
+        const views = formatNumber(item.playCount);
+        const likes = formatNumber(item.diggCount);
+        return `
+          <div class="video-row ${isSelected ? 'selected' : ''}" data-key="${escapeHtml(key)}">
+            <input type="checkbox" class="video-row-check" ${isSelected ? 'checked' : ''} />
+            <div class="video-row-thumb">
+              ${
+                item.thumbnail
+                  ? `<img class="thumb-img" src="${escapeHtml(item.thumbnail)}" loading="lazy" alt="thumb" />`
+                  : `<div class="thumb-placeholder">🎬</div>`
+              }
+            </div>
+            <div class="video-row-body">
+              <div class="video-row-title" title="${escapeHtml(item.title)}">#${idx + 1} • ${escapeHtml(
+          item.title || 'TikTok Video'
+        )}</div>
+              <div class="video-row-stats">
+                <span>@${escapeHtml(item.author || 'tiktok')}</span>
+                ${dur ? `<span>⏱ ${dur}</span>` : ''}
+                ${views ? `<span>👁 ${views}</span>` : ''}
+                ${likes ? `<span>♥ ${likes}</span>` : ''}
+              </div>
+            </div>
+            ${
+              onQuickDownload
+                ? `<button class="btn btn-secondary btn-sm btn-quick-dl" data-key="${escapeHtml(key)}">⬇ Tải</button>`
+                : ''
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    attachThumbFallbacks(container);
+
+    container.querySelectorAll('.video-row').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.btn-quick-dl')) return;
+        const key = row.dataset.key;
+        const checkbox = row.querySelector('.video-row-check');
+        if (e.target !== checkbox) {
+          checkbox.checked = !checkbox.checked;
+        }
+        onToggle(key, checkbox.checked);
+        row.classList.toggle('selected', checkbox.checked);
+      });
+    });
+
+    if (onQuickDownload) {
+      container.querySelectorAll('.btn-quick-dl').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const item = items.find((i) => i.url === btn.dataset.key);
+          if (item) onQuickDownload(item);
+        });
+      });
+    }
+    return;
+  }
+
+  container.className = 'video-grid';
+  container.style.gridTemplateColumns =
+    state.gridCols && state.gridCols !== 'auto'
+      ? `repeat(${state.gridCols}, minmax(0, 1fr))`
+      : '';
+  container.innerHTML = items
+    .map((item, idx) => {
+      const key = item.url || String(idx);
+      const isSelected = selectedSet.has(key);
+      const dur = formatDuration(item.duration);
+      const views = formatNumber(item.playCount);
+      return `
+        <div class="video-card ${isSelected ? 'selected' : ''}" data-key="${escapeHtml(key)}">
+          <div class="thumb-wrap">
+            ${
+              item.thumbnail
+                ? `<img class="thumb-img" src="${escapeHtml(item.thumbnail)}" loading="lazy" alt="thumb" />`
+                : `<div class="thumb-placeholder">🎬</div>`
+            }
+            <input type="checkbox" class="video-check" ${isSelected ? 'checked' : ''} />
+            <span class="index-badge">#${idx + 1}</span>
+            ${dur ? `<span class="duration-badge">${dur}</span>` : ''}
+          </div>
+          <div class="video-info">
+            <div class="video-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title || 'TikTok Video')}</div>
+            <div class="video-meta">
+              <span>@${escapeHtml(item.author || 'tiktok')}</span>
+              <span>${views ? `👁 ${views}` : ''}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  attachThumbFallbacks(container);
+
+  container.querySelectorAll('.video-card').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      const key = card.dataset.key;
+      const checkbox = card.querySelector('.video-check');
+      if (e.target !== checkbox) {
+        checkbox.checked = !checkbox.checked;
+      }
+      onToggle(key, checkbox.checked);
+      card.classList.toggle('selected', checkbox.checked);
+    });
+  });
+}
+
+function renderBatchPreview() {
+  const wrap = document.getElementById('batch-preview-wrap');
+  wrap.classList.remove('hidden');
+  document.getElementById('batch-preview-count').textContent = state.batchItems.length;
+  renderVideoCardGrid('batch-preview-list', state.batchItems, state.batchSelected, (key, checked) => {
+    if (checked) state.batchSelected.add(key);
+    else state.batchSelected.delete(key);
+  });
+}
+
+function renderChannelResults() {
+  const wrap = document.getElementById('channel-results-wrap');
+  wrap.classList.remove('hidden');
+  const keyword = state.channelFilter.trim().toLowerCase();
+  const filtered = keyword
+    ? state.channelItems.filter(
+        (v) =>
+          (v.title || '').toLowerCase().includes(keyword) ||
+          (v.id || '').toLowerCase().includes(keyword)
+      )
+    : state.channelItems;
+
+  document.getElementById('channel-result-count').textContent = filtered.length;
+  document.getElementById('btn-channel-download-selected').textContent =
+    `⬇ Tải (${state.channelSelected.size}) Video`;
+
+  renderVideoCardGrid(
+    'channel-video-grid',
+    filtered,
+    state.channelSelected,
+    (key, checked) => {
+      if (checked) state.channelSelected.add(key);
+      else state.channelSelected.delete(key);
+      document.getElementById('btn-channel-download-selected').textContent =
+        `⬇ Tải (${state.channelSelected.size}) Video`;
+    },
+    state.channelViewMode,
+    async (item) => {
+      const downloadDir = await promptDownloadDestination('1 video');
+      if (!downloadDir) return;
+      const format = document.getElementById('channel-format').value;
+      await window.api.enqueue({ videos: [item], format, downloadDir });
+      showToast(`Đã thêm "${item.title.slice(0, 35)}..." vào hàng đợi`, 'success');
+    }
+  );
+}
+
+function parseIdsCount() {
+  const raw = document.getElementById('idscan-ids').value;
+  const tokens = raw.split(/[\r\n,;\s]+/).map((t) => t.trim()).filter(Boolean);
+  const seen = new Set();
+  for (const token of tokens) {
+    const vm = token.match(/\/video\/(\d{8,25})/);
+    const id = vm ? vm[1] : token.match(/^(\d{8,25})$/)?.[1];
+    if (id) seen.add(id);
+  }
+  return seen.size;
+}
+
+function updateIdScanHint() {
+  document.getElementById('idscan-count-hint').textContent = `${parseIdsCount()} ID hợp lệ`;
+}
+
+function renderIdScanResults() {
+  const wrap = document.getElementById('idscan-results-wrap');
+  wrap.classList.remove('hidden');
+  document.getElementById('idscan-result-count').textContent = state.idScanItems.length;
+  document.getElementById('btn-idscan-download-selected').textContent =
+    `⬇ Tải (${state.idScanSelected.size}) Video`;
+
+  renderVideoCardGrid(
+    'idscan-video-grid',
+    state.idScanItems,
+    state.idScanSelected,
+    (key, checked) => {
+      if (checked) state.idScanSelected.add(key);
+      else state.idScanSelected.delete(key);
+      document.getElementById('btn-idscan-download-selected').textContent =
+        `⬇ Tải (${state.idScanSelected.size}) Video`;
+    },
+    state.idScanViewMode,
+    async (item) => {
+      const downloadDir = await promptDownloadDestination('1 video');
+      if (!downloadDir) return;
+      const format = document.getElementById('idscan-format').value;
+      await window.api.enqueue({ videos: [item], format, downloadDir });
+      showToast(`Đã thêm "${item.title.slice(0, 35)}..." vào hàng đợi`, 'success');
+    }
+  );
+}
+
+const FORMAT_LABELS = {
+  nowm: 'MP4 Max (No WM)',
+  nowm_2k: 'MP4 2K (No WM)',
+  nowm_1080: 'MP4 1080p (No WM)',
+  nowm_720: 'MP4 720p (No WM)',
+  wm: 'MP4 (WM)',
+  mp3: 'MP3',
+};
+
+function formatLabel(fmt) {
+  return FORMAT_LABELS[fmt] || 'MP4 Max (No WM)';
+}
+
+function renderQueue() {
+  const items = state.queue;
+  const total = items.length;
+  const downloading = items.filter((i) => i.status === 'downloading').length;
+  const queued = items.filter((i) => i.status === 'queued').length;
+  const done = items.filter((i) => i.status === 'done').length;
+  const error = items.filter((i) => i.status === 'error').length;
+
+  document.getElementById('stat-total').textContent = total;
+  document.getElementById('stat-downloading').textContent = downloading;
+  document.getElementById('stat-queued').textContent = queued;
+  document.getElementById('stat-done').textContent = done;
+  document.getElementById('stat-error').textContent = error;
+
+  const activeCount = downloading + queued;
+  const badge = document.getElementById('queue-badge');
+  badge.textContent = activeCount;
+  badge.classList.toggle('hidden', activeCount === 0);
+
+  const listEl = document.getElementById('queue-list');
+  if (!items.length) {
+    listEl.innerHTML = '<div class="empty-state">Chưa có video nào trong hàng đợi tải.</div>';
+    return;
+  }
+
+  listEl.innerHTML = items
+    .map((item) => {
+      const progressClass =
+        item.status === 'done' ? 'done' : item.status === 'error' ? 'error' : '';
+      const pct = item.status === 'done' ? 100 : item.percent || 0;
+      const metaParts = [
+        `@${escapeHtml(item.author || 'tiktok')}`,
+        formatLabel(item.format),
+        item.statusText,
+      ];
+      if (item.speed) metaParts.push(`⚡ ${escapeHtml(item.speed)}`);
+      if (item.eta) metaParts.push(`⏱ ${escapeHtml(item.eta)}`);
+      if (item.engine) metaParts.push(`[${escapeHtml(item.engine)}]`);
+
+      return `
+        <div class="queue-item" data-qid="${escapeHtml(item.queueId)}">
+          <div class="queue-thumb">
+            ${
+              item.thumbnail
+                ? `<img src="${escapeHtml(item.thumbnail)}" alt="" />`
+                : `🎬`
+            }
+          </div>
+          <div class="queue-body">
+            <div class="queue-top">
+              <div class="queue-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+            </div>
+            <div class="queue-sub">${metaParts.join(' • ')}</div>
+            ${
+              item.error
+                ? `<div class="error-hint" title="${escapeHtml(item.error)}">Lỗi: ${escapeHtml(
+                    item.error.slice(0, 140)
+                  )}</div>`
+                : ''
+            }
+            <div class="progress-track">
+              <div class="progress-fill ${progressClass}" style="width: ${pct}%"></div>
+            </div>
+          </div>
+          <div class="queue-actions">
+            ${
+              item.status === 'done'
+                ? `<button class="btn btn-secondary btn-sm btn-open-file" data-path="${escapeHtml(
+                    item.filePath || ''
+                  )}">📂 Mở File</button>`
+                : ''
+            }
+            ${
+              item.status === 'error' || item.status === 'cancelled'
+                ? `<button class="btn btn-secondary btn-sm btn-retry" data-id="${escapeHtml(
+                    item.queueId
+                  )}">🔄 Thử Lại</button>`
+                : ''
+            }
+            ${
+              item.status === 'queued' || item.status === 'downloading'
+                ? `<button class="btn btn-danger-ghost btn-sm btn-cancel" data-id="${escapeHtml(
+                    item.queueId
+                  )}">✕ Hủy</button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll('.btn-open-file').forEach((btn) => {
+    btn.addEventListener('click', () => window.api.showFileInFolder(btn.dataset.path));
+  });
+  listEl.querySelectorAll('.btn-retry').forEach((btn) => {
+    btn.addEventListener('click', () => window.api.retryQueueItem(btn.dataset.id));
+  });
+  listEl.querySelectorAll('.btn-cancel').forEach((btn) => {
+    btn.addEventListener('click', () => window.api.cancelQueueItem(btn.dataset.id));
+  });
+}
+
+async function refreshBinaries() {
+  try {
+    const status = await window.api.checkBinaries();
+    const dotY = document.getElementById('dot-ytdlp');
+    const lblY = document.getElementById('label-ytdlp');
+    const infoY = document.getElementById('setting-ytdlp-info');
+
+    if (status.ytdlp.exists) {
+      dotY.className = 'dot dot-ok';
+      lblY.textContent = `yt-dlp: ${status.ytdlp.version || 'Sẵn sàng'}`;
+      infoY.textContent = `Phiên bản: ${status.ytdlp.version} (${status.ytdlp.path})`;
+    } else {
+      dotY.className = 'dot dot-err';
+      lblY.textContent = 'yt-dlp: Thiếu file';
+      infoY.textContent = `Chưa tìm thấy tại ${status.ytdlp.path}`;
+    }
+
+    const dotF = document.getElementById('dot-ffmpeg');
+    const lblF = document.getElementById('label-ffmpeg');
+    const infoF = document.getElementById('setting-ffmpeg-info');
+
+    if (status.ffmpeg.exists) {
+      dotF.className = 'dot dot-ok';
+      lblF.textContent = `ffmpeg: Sẵn sàng`;
+      infoF.textContent = `Đã cài đặt (${status.ffmpeg.version || 'ok'})`;
+    } else {
+      dotF.className = 'dot dot-warn';
+      lblF.textContent = 'ffmpeg: Chưa có';
+      infoF.textContent = 'Chưa tìm thấy ffmpeg (cần khi xuất MP3)';
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function promptDownloadDestination(summaryText) {
+  const settings = state.settings || {};
+  const defaultDir = settings.downloadDir || '';
+  if (settings.askDownloadDirBeforeStart === false) {
+    return Promise.resolve(defaultDir);
+  }
+
+  const modal = document.getElementById('download-dir-modal');
+  const summaryEl = document.getElementById('modal-download-summary');
+  const dirInput = document.getElementById('modal-download-dir-input');
+  const saveDefaultChk = document.getElementById('modal-save-as-default');
+  const browseBtn = document.getElementById('btn-modal-browse-dir');
+  const cancelBtn = document.getElementById('btn-modal-cancel');
+  const useDefaultBtn = document.getElementById('btn-modal-use-default');
+  const confirmBtn = document.getElementById('btn-modal-confirm');
+
+  summaryEl.textContent = summaryText || 'Tải video';
+  dirInput.value = defaultDir;
+  saveDefaultChk.checked = false;
+  modal.classList.remove('hidden');
+
+  return new Promise((resolve) => {
+    const cleanup = () => {
+      modal.classList.add('hidden');
+      browseBtn.removeEventListener('click', onBrowse);
+      cancelBtn.removeEventListener('click', onCancel);
+      useDefaultBtn.removeEventListener('click', onUseDefault);
+      confirmBtn.removeEventListener('click', onConfirm);
+      modal.removeEventListener('click', onBackdrop);
+    };
+
+    const onBrowse = async () => {
+      const picked = await window.api.pickFolder();
+      if (picked) {
+        dirInput.value = picked;
+      }
+    };
+
+    const onCancel = () => {
+      cleanup();
+      resolve(null);
+    };
+
+    const onUseDefault = () => {
+      cleanup();
+      resolve(defaultDir);
+    };
+
+    const onConfirm = async () => {
+      const chosen = dirInput.value.trim() || defaultDir;
+      if (saveDefaultChk.checked && chosen && chosen !== defaultDir) {
+        const updated = await window.api.saveSettings({ downloadDir: chosen });
+        populateSettingsUI(updated);
+      }
+      cleanup();
+      resolve(chosen);
+    };
+
+    const onBackdrop = (e) => {
+      if (e.target === modal) onCancel();
+    };
+
+    browseBtn.addEventListener('click', onBrowse);
+    cancelBtn.addEventListener('click', onCancel);
+    useDefaultBtn.addEventListener('click', onUseDefault);
+    confirmBtn.addEventListener('click', onConfirm);
+    modal.addEventListener('click', onBackdrop);
+  });
+}
+
+function populateSettingsUI(settings) {
+  state.settings = settings;
+  document.getElementById('setting-download-dir').value = settings.downloadDir || '';
+  document.getElementById('setting-default-format').value = settings.defaultFormat || 'nowm';
+  document.getElementById('setting-concurrency').value = settings.concurrency || 3;
+  document.getElementById('setting-ask-dir').checked = settings.askDownloadDirBeforeStart !== false;
+  document.getElementById('setting-author-subfolder').checked = Boolean(settings.createAuthorSubfolder);
+  document.getElementById('setting-skip-existing').checked = Boolean(settings.skipExisting);
+  document.getElementById('setting-fallback-api').checked = Boolean(settings.useFallbackApi);
+  document.getElementById('setting-cookie-mode').value = settings.cookieMode || 'none';
+  document.getElementById('setting-cookie-file').value = settings.cookieFilePath || '';
+  document.getElementById('cookie-file-group').classList.toggle('hidden', settings.cookieMode !== 'file');
+
+  document.getElementById('batch-format').value = settings.defaultFormat || 'nowm';
+  document.getElementById('channel-format').value = settings.defaultFormat || 'nowm';
+  document.getElementById('idscan-format').value = settings.defaultFormat || 'nowm';
+}
+
+async function init() {
+  // Navigation
+  document.querySelectorAll('.nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // Load settings & binaries & queue
+  const [settings, queue] = await Promise.all([window.api.getSettings(), window.api.getQueue()]);
+  populateSettingsUI(settings);
+  state.queue = queue;
+  renderQueue();
+  refreshBinaries();
+
+  window.api.onQueueUpdate((snapshot) => {
+    state.queue = snapshot;
+    renderQueue();
+  });
+
+  window.api.onScanProgress((msg) => {
+    const el = document.getElementById('scan-status');
+    el.className = 'scan-status';
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  });
+
+  window.api.onScanIdsProgress((msg) => {
+    const el = document.getElementById('idscan-status');
+    el.className = 'scan-status';
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  });
+
+  document.getElementById('btn-open-download-dir').addEventListener('click', () => {
+    window.api.openFolder();
+  });
+
+  // --- TAB 1: BATCH LINKS ---
+  const batchTextarea = document.getElementById('batch-textarea');
+  batchTextarea.addEventListener('input', updateBatchHint);
+
+  document.getElementById('btn-paste-clipboard').addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) return showToast('Clipboard đang trống', 'error');
+      batchTextarea.value = batchTextarea.value.trim()
+        ? `${batchTextarea.value.trim()}\n${text.trim()}`
+        : text.trim();
+      updateBatchHint();
+    } catch (err) {
+      showToast('Không đọc được clipboard', 'error');
+    }
+  });
+
+  document.getElementById('btn-import-txt').addEventListener('click', async () => {
+    const content = await window.api.pickLinksFile();
+    if (!content) return;
+    batchTextarea.value = batchTextarea.value.trim()
+      ? `${batchTextarea.value.trim()}\n${content.trim()}`
+      : content.trim();
+    updateBatchHint();
+  });
+
+  document.getElementById('btn-clear-links').addEventListener('click', () => {
+    batchTextarea.value = '';
+    updateBatchHint();
+    document.getElementById('batch-preview-wrap').classList.add('hidden');
+  });
+
+  document.getElementById('btn-download-now').addEventListener('click', async () => {
+    const urls = parseLinksFromTextarea();
+    if (!urls.length) {
+      return showToast('Vui lòng dán ít nhất 1 link TikTok hợp lệ', 'error');
+    }
+    const downloadDir = await promptDownloadDestination(`${urls.length} link`);
+    if (!downloadDir) return;
+
+    const btn = document.getElementById('btn-download-now');
+    const format = document.getElementById('batch-format').value;
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang xử lý...';
+    try {
+      const { count, errors } = await window.api.enqueueFromText({
+        text: urls.join('\n'),
+        format,
+        downloadDir,
+      });
+      if (count > 0) {
+        showToast(`Đã thêm ${count} video vào hàng đợi tải`, 'success');
+        switchTab('queue');
+      }
+      if (errors && errors.length) {
+        showToast(`Lỗi: ${errors[0].error}`, 'error');
+      }
+    } catch (err) {
+      showToast(`Lỗi: ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⬇ Tải Ngay Tất Cả';
+    }
+  });
+
+  document.getElementById('btn-inspect-links').addEventListener('click', async () => {
+    const urls = parseLinksFromTextarea();
+    if (!urls.length) {
+      return showToast('Vui lòng dán ít nhất 1 link TikTok hợp lệ', 'error');
+    }
+
+    const btn = document.getElementById('btn-inspect-links');
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang phân tích...';
+    try {
+      const { results, errors } = await window.api.inspectUrls(urls.join('\n'));
+      state.batchItems = results;
+      state.batchSelected = new Set(results.map((r) => r.url));
+      const errEl = document.getElementById('batch-preview-errors');
+      if (errors.length) {
+        errEl.textContent = `${errors.length} link không đọc được (${errors[0].error.slice(0, 80)})`;
+        errEl.title = errors.map((e) => `${e.url}: ${e.error}`).join('\n');
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+      renderBatchPreview();
+    } catch (err) {
+      showToast(`Lỗi phân tích: ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔍 Phân Tích Trước';
+    }
+  });
+
+  document.getElementById('btn-batch-select-all').addEventListener('click', () => {
+    state.batchSelected = new Set(state.batchItems.map((i) => i.url));
+    renderBatchPreview();
+  });
+
+  document.getElementById('btn-batch-deselect-all').addEventListener('click', () => {
+    state.batchSelected.clear();
+    renderBatchPreview();
+  });
+
+  document.getElementById('btn-batch-download-selected').addEventListener('click', async () => {
+    const selected = state.batchItems.filter((i) => state.batchSelected.has(i.url));
+    if (!selected.length) return showToast('Chưa chọn video nào', 'error');
+    const downloadDir = await promptDownloadDestination(`${selected.length} video`);
+    if (!downloadDir) return;
+    const format = document.getElementById('batch-format').value;
+    const count = await window.api.enqueue({ videos: selected, format, downloadDir });
+    showToast(`Đã thêm ${count} video vào hàng đợi`, 'success');
+    switchTab('queue');
+  });
+
+  // --- TAB 2: CHANNEL SCANNER ---
+  document.getElementById('btn-scan-channel').addEventListener('click', async () => {
+    const input = document.getElementById('channel-input').value.trim();
+    const limit = Number(document.getElementById('channel-limit').value);
+    if (!input) return showToast('Vui lòng nhập @username hoặc link kênh TikTok', 'error');
+
+    const btn = document.getElementById('btn-scan-channel');
+    const statusEl = document.getElementById('scan-status');
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang quét...';
+    statusEl.className = 'scan-status';
+    statusEl.textContent = 'Đang kết nối tới TikTok để quét danh sách video...';
+    statusEl.classList.remove('hidden');
+
+    try {
+      const res = await window.api.scanChannel({ input, limit });
+      state.channelItems = res.videos || [];
+      state.channelSelected = new Set(state.channelItems.map((v) => v.url));
+      state.channelFilter = '';
+      document.getElementById('channel-filter').value = '';
+      document.getElementById('channel-result-name').textContent = `@${res.username}`;
+      document.getElementById('channel-engine-badge').textContent = `Nguồn: ${res.engine}`;
+      statusEl.textContent = `Quét xong! Tìm thấy ${state.channelItems.length} video của @${res.username}.`;
+      renderChannelResults();
+    } catch (err) {
+      statusEl.className = 'scan-status error';
+      statusEl.textContent = `Không quét được kênh: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔎 Quét Kênh';
+    }
+  });
+
+  const applyGridCols = (cols) => {
+    state.gridCols = cols;
+    localStorage.setItem('tikdown_grid_cols', cols);
+    document.getElementById('channel-grid-cols').value = cols;
+    document.getElementById('batch-grid-cols').value = cols;
+    document.getElementById('idscan-grid-cols').value = cols;
+    if (state.channelItems.length) renderChannelResults();
+    if (state.batchItems.length) renderBatchPreview();
+    if (state.idScanItems.length) renderIdScanResults();
+  };
+
+  document.getElementById('channel-grid-cols').value = state.gridCols;
+  document.getElementById('batch-grid-cols').value = state.gridCols;
+  document.getElementById('idscan-grid-cols').value = state.gridCols;
+  document.getElementById('channel-grid-cols').addEventListener('change', (e) => applyGridCols(e.target.value));
+  document.getElementById('batch-grid-cols').addEventListener('change', (e) => applyGridCols(e.target.value));
+  document.getElementById('idscan-grid-cols').addEventListener('change', (e) => applyGridCols(e.target.value));
+
+  document.querySelectorAll('#channel-view-toggle .view-toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.channelViewMode = btn.dataset.view;
+      document.querySelectorAll('#channel-view-toggle .view-toggle-btn').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      document
+        .getElementById('channel-grid-cols')
+        .classList.toggle('hidden', state.channelViewMode === 'list');
+      renderChannelResults();
+    });
+  });
+
+  document.getElementById('channel-filter').addEventListener('input', (e) => {
+    state.channelFilter = e.target.value;
+    renderChannelResults();
+  });
+
+  document.getElementById('btn-channel-select-all').addEventListener('click', () => {
+    state.channelSelected = new Set(state.channelItems.map((i) => i.url));
+    renderChannelResults();
+  });
+
+  document.getElementById('btn-channel-deselect-all').addEventListener('click', () => {
+    state.channelSelected.clear();
+    renderChannelResults();
+  });
+
+  document.getElementById('btn-channel-download-selected').addEventListener('click', async () => {
+    const selected = state.channelItems.filter((i) => state.channelSelected.has(i.url));
+    if (!selected.length) return showToast('Chưa chọn video nào để tải', 'error');
+    const downloadDir = await promptDownloadDestination(`${selected.length} video`);
+    if (!downloadDir) return;
+    const format = document.getElementById('channel-format').value;
+    const count = await window.api.enqueue({ videos: selected, format, downloadDir });
+    showToast(`Đã đưa ${count} video vào hàng đợi tải`, 'success');
+    switchTab('queue');
+  });
+
+  // --- TAB 2B: CHANNEL + IDS ---
+  const idScanTextarea = document.getElementById('idscan-ids');
+  idScanTextarea.addEventListener('input', updateIdScanHint);
+
+  document.getElementById('btn-idscan-paste').addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) return showToast('Clipboard đang trống', 'error');
+      idScanTextarea.value = idScanTextarea.value.trim()
+        ? `${idScanTextarea.value.trim()}\n${text.trim()}`
+        : text.trim();
+      updateIdScanHint();
+    } catch (_) {
+      showToast('Không đọc được clipboard', 'error');
+    }
+  });
+
+  document.getElementById('btn-idscan-import').addEventListener('click', async () => {
+    const content = await window.api.pickLinksFile();
+    if (!content) return;
+    idScanTextarea.value = idScanTextarea.value.trim()
+      ? `${idScanTextarea.value.trim()}\n${content.trim()}`
+      : content.trim();
+    updateIdScanHint();
+  });
+
+  document.getElementById('btn-idscan-clear').addEventListener('click', () => {
+    idScanTextarea.value = '';
+    updateIdScanHint();
+    document.getElementById('idscan-results-wrap').classList.add('hidden');
+    document.getElementById('idscan-status').classList.add('hidden');
+  });
+
+  document.getElementById('btn-idscan-scan').addEventListener('click', async () => {
+    const channelInput = document.getElementById('idscan-channel').value.trim();
+    const idsText = idScanTextarea.value.trim();
+    if (!channelInput) return showToast('Vui lòng nhập link kênh hoặc @username', 'error');
+    if (!parseIdsCount()) return showToast('Vui lòng nhập ít nhất 1 ID video hợp lệ', 'error');
+
+    const btn = document.getElementById('btn-idscan-scan');
+    const statusEl = document.getElementById('idscan-status');
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang quét...';
+    statusEl.className = 'scan-status';
+    statusEl.textContent = 'Đang quét thông tin video theo danh sách ID...';
+    statusEl.classList.remove('hidden');
+
+    try {
+      const { username, results, errors } = await window.api.scanByIds({ channelInput, idsText });
+      state.idScanItems = results || [];
+      state.idScanSelected = new Set(state.idScanItems.map((i) => i.url));
+      const errEl = document.getElementById('idscan-error-hint');
+      if (errors && errors.length) {
+        errEl.textContent = `${errors.length} ID lỗi (${errors[0].id})`;
+        errEl.title = errors.map((e) => `${e.id}: ${e.error}`).join('\n');
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+      statusEl.textContent = `Đã quét xong ${state.idScanItems.length} video trên kênh @${username}.`;
+      renderIdScanResults();
+    } catch (err) {
+      statusEl.className = 'scan-status error';
+      statusEl.textContent = `Lỗi quét theo ID: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔎 Quét Video Theo ID';
+    }
+  });
+
+  document.getElementById('btn-idscan-download-now').addEventListener('click', async () => {
+    const channelInput = document.getElementById('idscan-channel').value.trim();
+    const idsText = idScanTextarea.value.trim();
+    if (!channelInput) return showToast('Vui lòng nhập link kênh hoặc @username', 'error');
+    const idCount = parseIdsCount();
+    if (!idCount) return showToast('Vui lòng nhập ít nhất 1 ID video hợp lệ', 'error');
+    const downloadDir = await promptDownloadDestination(`${idCount} video`);
+    if (!downloadDir) return;
+    const format = document.getElementById('idscan-format').value;
+    try {
+      const { count } = await window.api.enqueueByIds({ channelInput, idsText, format, downloadDir });
+      showToast(`Đã thêm ${count} video vào hàng đợi tải`, 'success');
+      switchTab('queue');
+    } catch (err) {
+      showToast(`Lỗi: ${err.message}`, 'error');
+    }
+  });
+
+  document.querySelectorAll('#idscan-view-toggle .view-toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.idScanViewMode = btn.dataset.view;
+      document.querySelectorAll('#idscan-view-toggle .view-toggle-btn').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      document
+        .getElementById('idscan-grid-cols')
+        .classList.toggle('hidden', state.idScanViewMode === 'list');
+      renderIdScanResults();
+    });
+  });
+
+  document.getElementById('btn-idscan-select-all').addEventListener('click', () => {
+    state.idScanSelected = new Set(state.idScanItems.map((i) => i.url));
+    renderIdScanResults();
+  });
+
+  document.getElementById('btn-idscan-deselect-all').addEventListener('click', () => {
+    state.idScanSelected.clear();
+    renderIdScanResults();
+  });
+
+  document.getElementById('btn-idscan-download-selected').addEventListener('click', async () => {
+    const selected = state.idScanItems.filter((i) => state.idScanSelected.has(i.url));
+    if (!selected.length) return showToast('Chưa chọn video nào để tải', 'error');
+    const downloadDir = await promptDownloadDestination(`${selected.length} video`);
+    if (!downloadDir) return;
+    const format = document.getElementById('idscan-format').value;
+    const count = await window.api.enqueue({ videos: selected, format, downloadDir });
+    showToast(`Đã đưa ${count} video vào hàng đợi tải`, 'success');
+    switchTab('queue');
+  });
+
+  // --- TAB 3: QUEUE ---
+  document.getElementById('btn-clear-finished').addEventListener('click', () => {
+    window.api.clearFinishedQueue();
+  });
+
+  document.getElementById('btn-cancel-all').addEventListener('click', () => {
+    window.api.cancelAllQueue();
+  });
+
+  // --- TAB 4: SETTINGS ---
+  document.getElementById('setting-cookie-mode').addEventListener('change', (e) => {
+    document.getElementById('cookie-file-group').classList.toggle('hidden', e.target.value !== 'file');
+  });
+
+  document.getElementById('btn-pick-folder').addEventListener('click', async () => {
+    const folder = await window.api.pickFolder();
+    if (folder) document.getElementById('setting-download-dir').value = folder;
+  });
+
+  document.getElementById('btn-pick-cookie-file').addEventListener('click', async () => {
+    const file = await window.api.pickCookieFile();
+    if (file) document.getElementById('setting-cookie-file').value = file;
+  });
+
+  document.getElementById('btn-save-settings').addEventListener('click', async () => {
+    const updated = await window.api.saveSettings({
+      downloadDir: document.getElementById('setting-download-dir').value.trim(),
+      defaultFormat: document.getElementById('setting-default-format').value,
+      concurrency: Number(document.getElementById('setting-concurrency').value) || 3,
+      askDownloadDirBeforeStart: document.getElementById('setting-ask-dir').checked,
+      createAuthorSubfolder: document.getElementById('setting-author-subfolder').checked,
+      skipExisting: document.getElementById('setting-skip-existing').checked,
+      useFallbackApi: document.getElementById('setting-fallback-api').checked,
+      cookieMode: document.getElementById('setting-cookie-mode').value,
+      cookieFilePath: document.getElementById('setting-cookie-file').value.trim(),
+    });
+    populateSettingsUI(updated);
+    showToast('Đã lưu cài đặt!', 'success');
+  });
+
+  document.querySelectorAll('.btn-copy').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy || '');
+        showToast(`Đã sao chép: ${btn.dataset.copy}`, 'success');
+      } catch (_) {
+        showToast('Không sao chép được vào clipboard', 'error');
+      }
+    });
+  });
+
+  document.getElementById('btn-update-ytdlp').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-update-ytdlp');
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang cập nhật...';
+    try {
+      const res = await window.api.updateYtdlp();
+      showToast(`yt-dlp: ${res.version || 'Đã cập nhật'}`, 'success');
+      await refreshBinaries();
+    } catch (err) {
+      showToast(`Lỗi cập nhật yt-dlp: ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔄 Cập Nhật yt-dlp';
+    }
+  });
+}
+
+init();
