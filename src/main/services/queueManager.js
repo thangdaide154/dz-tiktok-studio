@@ -37,6 +37,8 @@ class QueueManager {
         authorName: v.authorName || v.author || 'unknown',
         duration: v.duration || 0,
         thumbnail: v.thumbnail || null,
+        fallbackThumbnail: v.fallbackThumbnail || null,
+        thumbCandidates: Array.isArray(v.thumbCandidates) ? v.thumbCandidates : null,
         directUrls: v.directUrls || null,
         format: chosenFormat,
         downloadDir: targetBaseDir,

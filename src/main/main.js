@@ -169,6 +169,10 @@ function registerIpc() {
     return { count, username };
   });
 
+  ipcMain.handle('thumb:fetch', async (_event, candidates) => {
+    return await tiktokService.fetchThumbnailDataUrl(candidates);
+  });
+
   ipcMain.handle('queue:get', () => {
     return queueManager ? queueManager.getSnapshot() : [];
   });

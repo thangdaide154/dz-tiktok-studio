@@ -6,6 +6,7 @@ const state = {
   channelSelected: new Set(),
   channelFilter: '',
   channelViewMode: 'grid', // 'grid' | 'list'
+  channelDisplayLimit: 120,
   idScanItems: [],
   idScanSelected: new Set(),
   idScanViewMode: 'grid', // 'grid' | 'list'
@@ -35,6 +36,27 @@ function formatNumber(n) {
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
   return num > 0 ? String(num) : '';
+}
+
+function formatUploadDate(ts, id) {
+  let unixSec = Number(ts) || 0;
+  if (!unixSec && /^\d{10,25}$/.test(String(id || ''))) {
+    try {
+      const derived = Number(BigInt(id) >> 32n);
+      if (derived > 1400000000 && derived < 2500000000) {
+        unixSec = derived;
+      }
+    } catch (_) {}
+  }
+  if (!unixSec) return '';
+  const d = new Date(unixSec * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
 }
 
 function showToast(message, type = 'info') {
@@ -82,16 +104,78 @@ function updateBatchHint() {
   document.getElementById('batch-count-hint').textContent = `${urls.length} link hợp lệ`;
 }
 
+const resolvedThumbCache = new Map(); // key -> dataUrl | '__NONE__'
+
+function getThumbCacheKey(item, candidates) {
+  return item.url || item.id || candidates[0] || '';
+}
+
+function buildThumbImgHtml(item) {
+  const candidates =
+    Array.isArray(item.thumbCandidates) && item.thumbCandidates.length
+      ? item.thumbCandidates
+      : [item.thumbnail, item.fallbackThumbnail].filter(Boolean);
+  if (!candidates.length) {
+    return '<div class="thumb-placeholder">🎬</div>';
+  }
+  const thumbKey = getThumbCacheKey(item, candidates);
+  const cached = thumbKey ? resolvedThumbCache.get(thumbKey) : null;
+  if (cached === '__NONE__') {
+    return '<div class="thumb-placeholder">🎬</div>';
+  }
+  const initialSrc = cached || candidates[0];
+  return `<img class="thumb-img" src="${escapeHtml(initialSrc)}" data-thumb-key="${escapeHtml(
+    thumbKey
+  )}" data-candidates="${escapeHtml(JSON.stringify(candidates))}" referrerpolicy="no-referrer" loading="lazy" alt="thumb" />`;
+}
+
 function attachThumbFallbacks(container) {
   container.querySelectorAll('img.thumb-img').forEach((img) => {
-    img.addEventListener('error', () => {
-      const parent = img.parentElement;
-      img.remove();
-      if (parent && !parent.querySelector('.thumb-placeholder')) {
-        const ph = document.createElement('div');
-        ph.className = 'thumb-placeholder';
-        ph.textContent = '🎬';
-        parent.prepend(ph);
+    img.addEventListener('error', async () => {
+      const thumbKey = img.dataset.thumbKey || '';
+      if (img.dataset.retried === '1') {
+        if (thumbKey) resolvedThumbCache.set(thumbKey, '__NONE__');
+        const parent = img.parentElement;
+        img.remove();
+        if (parent && !parent.querySelector('.thumb-placeholder')) {
+          const ph = document.createElement('div');
+          ph.className = 'thumb-placeholder';
+          ph.textContent = '🎬';
+          parent.prepend(ph);
+        }
+        return;
+      }
+
+      img.dataset.retried = '1';
+      let candidates = [];
+      try {
+        candidates = JSON.parse(img.dataset.candidates || '[]');
+      } catch (_) {}
+      if (!candidates.length && img.src) {
+        candidates = [img.src];
+      }
+
+      try {
+        const dataUrl = await window.api.fetchThumbnail(candidates);
+        if (dataUrl) {
+          if (thumbKey) resolvedThumbCache.set(thumbKey, dataUrl);
+          if (img.isConnected) {
+            img.src = dataUrl;
+          }
+          return;
+        }
+      } catch (_) {}
+
+      if (thumbKey) resolvedThumbCache.set(thumbKey, '__NONE__');
+      if (img.isConnected) {
+        const parent = img.parentElement;
+        img.remove();
+        if (parent && !parent.querySelector('.thumb-placeholder')) {
+          const ph = document.createElement('div');
+          ph.className = 'thumb-placeholder';
+          ph.textContent = '🎬';
+          parent.prepend(ph);
+        }
       }
     });
   });
@@ -115,15 +199,12 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
         const dur = formatDuration(item.duration);
         const views = formatNumber(item.playCount);
         const likes = formatNumber(item.diggCount);
+        const dateStr = formatUploadDate(item.uploadTimestamp, item.id);
         return `
           <div class="video-row ${isSelected ? 'selected' : ''}" data-key="${escapeHtml(key)}">
             <input type="checkbox" class="video-row-check" ${isSelected ? 'checked' : ''} />
             <div class="video-row-thumb">
-              ${
-                item.thumbnail
-                  ? `<img class="thumb-img" src="${escapeHtml(item.thumbnail)}" loading="lazy" alt="thumb" />`
-                  : `<div class="thumb-placeholder">🎬</div>`
-              }
+              ${buildThumbImgHtml(item)}
             </div>
             <div class="video-row-body">
               <div class="video-row-title" title="${escapeHtml(item.title)}">#${idx + 1} • ${escapeHtml(
@@ -131,6 +212,7 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
         )}</div>
               <div class="video-row-stats">
                 <span>@${escapeHtml(item.author || 'tiktok')}</span>
+                ${dateStr ? `<span>📅 ${escapeHtml(dateStr)}</span>` : ''}
                 ${dur ? `<span>⏱ ${dur}</span>` : ''}
                 ${views ? `<span>👁 ${views}</span>` : ''}
                 ${likes ? `<span>♥ ${likes}</span>` : ''}
@@ -174,6 +256,7 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
   }
 
   container.className = 'video-grid';
+  container.dataset.dense = state.gridCols !== 'auto' && Number(state.gridCols) >= 7 ? '1' : '0';
   container.style.gridTemplateColumns =
     state.gridCols && state.gridCols !== 'auto'
       ? `repeat(${state.gridCols}, minmax(0, 1fr))`
@@ -184,20 +267,18 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
       const isSelected = selectedSet.has(key);
       const dur = formatDuration(item.duration);
       const views = formatNumber(item.playCount);
+      const dateStr = formatUploadDate(item.uploadTimestamp, item.id);
       return `
         <div class="video-card ${isSelected ? 'selected' : ''}" data-key="${escapeHtml(key)}">
           <div class="thumb-wrap">
-            ${
-              item.thumbnail
-                ? `<img class="thumb-img" src="${escapeHtml(item.thumbnail)}" loading="lazy" alt="thumb" />`
-                : `<div class="thumb-placeholder">🎬</div>`
-            }
+            ${buildThumbImgHtml(item)}
             <input type="checkbox" class="video-check" ${isSelected ? 'checked' : ''} />
             <span class="index-badge">#${idx + 1}</span>
             ${dur ? `<span class="duration-badge">${dur}</span>` : ''}
           </div>
           <div class="video-info">
             <div class="video-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title || 'TikTok Video')}</div>
+            ${dateStr ? `<div class="video-date">📅 ${escapeHtml(dateStr)}</div>` : ''}
             <div class="video-meta">
               <span>@${escapeHtml(item.author || 'tiktok')}</span>
               <span>${views ? `👁 ${views}` : ''}</span>
@@ -249,9 +330,19 @@ function renderChannelResults() {
   document.getElementById('btn-channel-download-selected').textContent =
     `⬇ Tải (${state.channelSelected.size}) Video`;
 
+  const visibleItems = filtered.slice(0, state.channelDisplayLimit);
+  const loadMoreBar = document.getElementById('channel-load-more-bar');
+  if (filtered.length > visibleItems.length) {
+    loadMoreBar.classList.remove('hidden');
+    document.getElementById('channel-showing-hint').textContent =
+      `Đang hiển thị ${visibleItems.length} / ${filtered.length} video (các nút Chọn tất cả & Tải vẫn áp dụng cho toàn bộ ${filtered.length} video)`;
+  } else {
+    loadMoreBar.classList.add('hidden');
+  }
+
   renderVideoCardGrid(
     'channel-video-grid',
-    filtered,
+    visibleItems,
     state.channelSelected,
     (key, checked) => {
       if (checked) state.channelSelected.add(key);
@@ -369,11 +460,7 @@ function renderQueue() {
       return `
         <div class="queue-item" data-qid="${escapeHtml(item.queueId)}">
           <div class="queue-thumb">
-            ${
-              item.thumbnail
-                ? `<img src="${escapeHtml(item.thumbnail)}" alt="" />`
-                : `🎬`
-            }
+            ${buildThumbImgHtml(item)}
           </div>
           <div class="queue-body">
             <div class="queue-top">
@@ -418,6 +505,8 @@ function renderQueue() {
       `;
     })
     .join('');
+
+  attachThumbFallbacks(listEl);
 
   listEl.querySelectorAll('.btn-open-file').forEach((btn) => {
     btn.addEventListener('click', () => window.api.showFileInFolder(btn.dataset.path));
@@ -724,10 +813,13 @@ async function init() {
       state.channelItems = res.videos || [];
       state.channelSelected = new Set(state.channelItems.map((v) => v.url));
       state.channelFilter = '';
+      state.channelDisplayLimit = 120;
       document.getElementById('channel-filter').value = '';
       document.getElementById('channel-result-name').textContent = `@${res.username}`;
       document.getElementById('channel-engine-badge').textContent = `Nguồn: ${res.engine}`;
-      statusEl.textContent = `Quét xong! Tìm thấy ${state.channelItems.length} video của @${res.username}.`;
+      statusEl.textContent = res.partialError
+        ? `Quét được ${state.channelItems.length} video của @${res.username} (dừng sớm: ${res.partialError}).`
+        : `Quét xong! Tìm thấy ${state.channelItems.length} video của @${res.username}.`;
       renderChannelResults();
     } catch (err) {
       statusEl.className = 'scan-status error';
@@ -771,6 +863,17 @@ async function init() {
 
   document.getElementById('channel-filter').addEventListener('input', (e) => {
     state.channelFilter = e.target.value;
+    state.channelDisplayLimit = 120;
+    renderChannelResults();
+  });
+
+  document.getElementById('btn-channel-load-more').addEventListener('click', () => {
+    state.channelDisplayLimit += 120;
+    renderChannelResults();
+  });
+
+  document.getElementById('btn-channel-show-all').addEventListener('click', () => {
+    state.channelDisplayLimit = Math.max(state.channelItems.length, 10000);
     renderChannelResults();
   });
 

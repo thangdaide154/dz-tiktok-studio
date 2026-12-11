@@ -127,6 +127,10 @@
                 <option value="4" selected>4 cột</option>
                 <option value="5">5 cột</option>
                 <option value="6">6 cột</option>
+                <option value="7">7 cột</option>
+                <option value="8">8 cột</option>
+                <option value="9">9 cột</option>
+                <option value="10">10 cột</option>
               </select>
               <button class="btn btn-ghost btn-sm" id="btn-batch-select-all">Chọn tất cả</button>
               <button class="btn btn-ghost btn-sm" id="btn-batch-deselect-all">Bỏ chọn</button>
@@ -159,6 +163,8 @@
               <option value="50" selected>Tối đa 50 video</option>
               <option value="100">Tối đa 100 video</option>
               <option value="200">Tối đa 200 video</option>
+              <option value="500">Tối đa 500 video</option>
+              <option value="1000">Tối đa 1000 video</option>
               <option value="0">Tất cả video</option>
             </select>
             <select id="channel-format" class="select">
@@ -192,6 +198,10 @@
                 <option value="4" selected>4 cột</option>
                 <option value="5">5 cột</option>
                 <option value="6">6 cột</option>
+                <option value="7">7 cột</option>
+                <option value="8">8 cột</option>
+                <option value="9">9 cột</option>
+                <option value="10">10 cột</option>
               </select>
               <input type="text" id="channel-filter" class="input input-sm" placeholder="Lọc theo tiêu đề..." />
               <button class="btn btn-ghost btn-sm" id="btn-channel-select-all">Chọn tất cả</button>
@@ -200,6 +210,13 @@
             </div>
           </div>
           <div id="channel-video-grid" class="video-grid"></div>
+          <div id="channel-load-more-bar" class="load-more-bar hidden">
+            <span id="channel-showing-hint" class="muted"></span>
+            <div class="action-buttons">
+              <button class="btn btn-secondary btn-sm" id="btn-channel-load-more" type="button">Xem thêm +120</button>
+              <button class="btn btn-ghost btn-sm" id="btn-channel-show-all" type="button">Hiển thị tất cả</button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -275,6 +292,10 @@
                 <option value="4" selected>4 cột</option>
                 <option value="5">5 cột</option>
                 <option value="6">6 cột</option>
+                <option value="7">7 cột</option>
+                <option value="8">8 cột</option>
+                <option value="9">9 cột</option>
+                <option value="10">10 cột</option>
               </select>
               <button class="btn btn-ghost btn-sm" id="btn-idscan-select-all" type="button">Chọn tất cả</button>
               <button class="btn btn-ghost btn-sm" id="btn-idscan-deselect-all" type="button">Bỏ chọn</button>

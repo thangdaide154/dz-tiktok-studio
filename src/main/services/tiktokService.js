@@ -172,7 +172,7 @@ function runYtdlpJson(args, timeoutMs = 60000) {
   return new Promise((resolve, reject) => {
     const child = spawn(ytdlpPath, args, {
       windowsHide: true,
-      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
     });
 
     let stdout = '';
@@ -209,6 +209,116 @@ function runYtdlpJson(args, timeoutMs = 60000) {
   });
 }
 
+function runYtdlpStreamEntries(args, { idleTimeoutMs = 90000, onEntry = null } = {}) {
+  const ytdlpPath = getYtdlpPath();
+  if (!fs.existsSync(ytdlpPath)) {
+    return Promise.reject(new Error(`Không tìm thấy yt-dlp.exe tại ${ytdlpPath}`));
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(ytdlpPath, args, {
+      windowsHide: true,
+      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+    });
+
+    const entries = [];
+    let lineBuf = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+
+    let timer = null;
+    const resetTimer = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timedOut = true;
+        killProcessTree(child);
+      }, idleTimeoutMs);
+    };
+    resetTimer();
+
+    const processLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith('{')) return;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed) {
+          entries.push(parsed);
+          if (onEntry) onEntry(entries.length, parsed);
+        }
+      } catch (_) {
+        // ignore non-json/truncated line
+      }
+    };
+
+    child.stdout.on('data', (chunk) => {
+      resetTimer();
+      lineBuf += chunk.toString('utf8');
+      const parts = lineBuf.split(/\r?\n/);
+      lineBuf = parts.pop() || '';
+      for (const p of parts) processLine(p);
+    });
+
+    child.stderr.on('data', (chunk) => {
+      resetTimer();
+      stderr += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      if (timer) clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      if (entries.length > 0) {
+        return resolve({ entries, partialError: err.message });
+      }
+      reject(err);
+    });
+
+    child.on('close', (code) => {
+      if (timer) clearTimeout(timer);
+      if (lineBuf) processLine(lineBuf);
+      if (settled) return;
+      settled = true;
+
+      if (entries.length > 0) {
+        const errMsg = timedOut
+          ? 'Hết thời gian chờ trang tiếp theo (đã giữ lại các video đã quét)'
+          : code !== 0
+          ? stderr.trim() || `yt-dlp dừng ở mã ${code}`
+          : null;
+        return resolve({ entries, partialError: errMsg });
+      }
+
+      if (timedOut) {
+        return reject(new Error('Quá thời gian chờ phản hồi từ yt-dlp'));
+      }
+      reject(new Error(stderr.trim() || `yt-dlp thoát với mã ${code}`));
+    });
+  });
+}
+
+function resolveUploadTimestamp(entry, id) {
+  const directTs = Number(entry?.timestamp) || Number(entry?.release_timestamp) || 0;
+  if (directTs > 0) return directTs;
+
+  const ud = String(entry?.upload_date || '').trim();
+  if (/^\d{8}$/.test(ud)) {
+    const y = Number(ud.slice(0, 4));
+    const m = Number(ud.slice(4, 6)) - 1;
+    const d = Number(ud.slice(6, 8));
+    const ms = Date.UTC(y, m, d);
+    if (!Number.isNaN(ms)) return Math.floor(ms / 1000);
+  }
+
+  if (/^\d{10,25}$/.test(String(id || ''))) {
+    try {
+      const ts = Number(BigInt(id) >> 32n);
+      if (ts > 1400000000 && ts < 2500000000) return ts;
+    } catch (_) {}
+  }
+  return 0;
+}
+
 function mapYtdlpEntry(entry, fallbackAuthor = '') {
   const id = String(entry.id || entry.display_id || '');
   let url = entry.webpage_url || entry.url || '';
@@ -235,16 +345,30 @@ function mapYtdlpEntry(entry, fallbackAuthor = '') {
   }
 
   let thumbnail = null;
+  let fallbackThumbnail = null;
+  const thumbCandidates = [];
+  const seenThumbs = new Set();
+  const pushThumb = (u) => {
+    if (u && !seenThumbs.has(u)) {
+      seenThumbs.add(u);
+      thumbCandidates.push(u);
+    }
+  };
+
   if (Array.isArray(entry.thumbnails) && entry.thumbnails.length > 0) {
-    const coverThumb =
-      entry.thumbnails.find((t) => t && t.id === 'cover' && t.url) ||
-      entry.thumbnails.find((t) => t && t.id === 'dynamicCover' && t.url) ||
-      entry.thumbnails.find((t) => t && t.url);
-    thumbnail = coverThumb ? coverThumb.url : null;
+    const byPriority = ['cover', 'originCover', 'dynamicCover'];
+    for (const idName of byPriority) {
+      const found = entry.thumbnails.find((t) => t && t.id === idName && t.url);
+      if (found) pushThumb(found.url);
+    }
+    for (const t of entry.thumbnails) {
+      if (t && t.url) pushThumb(t.url);
+    }
   }
-  if (!thumbnail) {
-    thumbnail = entry.thumbnail || null;
-  }
+  pushThumb(entry.thumbnail);
+
+  thumbnail = thumbCandidates[0] || null;
+  fallbackThumbnail = thumbCandidates[1] || null;
 
   return {
     id,
@@ -254,6 +378,9 @@ function mapYtdlpEntry(entry, fallbackAuthor = '') {
     authorName: entry.uploader || entry.channel || author,
     duration: Number(entry.duration) || 0,
     thumbnail,
+    fallbackThumbnail,
+    thumbCandidates,
+    uploadTimestamp: resolveUploadTimestamp(entry, id),
     playCount: Number(entry.view_count) || 0,
     diggCount: Number(entry.like_count) || 0,
     source: 'yt-dlp',
@@ -285,8 +412,10 @@ async function inspectUrl(videoUrl, settings) {
 async function scanChannel(channelInput, limit = 50, settings, onProgress = null) {
   const { username, url } = normalizeChannelInput(channelInput);
   const args = [
+    '--lazy-playlist',
     '--flat-playlist',
-    '--dump-single-json',
+    '--dump-json',
+    '--ignore-errors',
     '--no-warnings',
     '--encoding',
     'utf-8',
@@ -302,8 +431,15 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
   if (onProgress) onProgress(`Đang quét kênh @${username} bằng yt-dlp...`);
 
   try {
-    const data = await runYtdlpJson(args, 120000);
-    const entries = Array.isArray(data.entries) ? data.entries : data.id ? [data] : [];
+    const { entries, partialError } = await runYtdlpStreamEntries(args, {
+      idleTimeoutMs: 90000,
+      onEntry: (count) => {
+        if (onProgress && (count === 1 || count % 25 === 0)) {
+          onProgress(`Đang quét kênh @${username}... đã lấy ${count} video`);
+        }
+      },
+    });
+
     const videos = entries
       .filter(Boolean)
       .map((entry) => mapYtdlpEntry(entry, username))
@@ -313,10 +449,11 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
       return {
         username,
         engine: 'yt-dlp',
+        partialError: partialError || null,
         videos: numericLimit > 0 ? videos.slice(0, numericLimit) : videos,
       };
     }
-    throw new Error(`yt-dlp không tìm thấy video nào trên kênh @${username}`);
+    throw new Error(partialError || `yt-dlp không tìm thấy video nào trên kênh @${username}`);
   } catch (ytdlpErr) {
     if (!settings?.useFallbackApi) {
       throw ytdlpErr;
@@ -324,14 +461,18 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
     if (onProgress) {
       onProgress(`yt-dlp gặp trở ngại (${ytdlpErr.message.slice(0, 60)}), chuyển sang Fallback API...`);
     }
-    const videos = await fallbackApi.fetchUserPosts(username, numericLimit, (count) => {
-      if (onProgress) onProgress(`Đang quét qua Fallback API... đã thấy ${count} video`);
-    });
-    return {
-      username,
-      engine: 'tikwm',
-      videos,
-    };
+    try {
+      const videos = await fallbackApi.fetchUserPosts(username, numericLimit, (count) => {
+        if (onProgress) onProgress(`Đang quét qua Fallback API... đã thấy ${count} video`);
+      });
+      return {
+        username,
+        engine: 'tikwm',
+        videos,
+      };
+    } catch (fallbackErr) {
+      throw new Error(`yt-dlp: ${ytdlpErr.message.slice(0, 120)} | Fallback API: ${fallbackErr.message}`);
+    }
   }
 }
 
@@ -434,7 +575,7 @@ function downloadWithYtdlp(task, targetDir, settings, callbacks, cancelToken) {
   return new Promise((resolve, reject) => {
     const child = spawn(ytdlpPath, args, {
       windowsHide: true,
-      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
     });
 
     cancelToken.onCancel = () => {
@@ -583,6 +724,69 @@ async function downloadTask(task, settings, callbacks, cancelToken) {
   }
 }
 
+let activeThumbFetches = 0;
+const thumbWaitQueue = [];
+
+function acquireThumbSlot() {
+  if (activeThumbFetches < 6) {
+    activeThumbFetches += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => thumbWaitQueue.push(resolve));
+}
+
+function releaseThumbSlot() {
+  activeThumbFetches = Math.max(0, activeThumbFetches - 1);
+  const next = thumbWaitQueue.shift();
+  if (next) {
+    activeThumbFetches += 1;
+    next();
+  }
+}
+
+async function fetchThumbnailDataUrl(candidates) {
+  const urls = Array.isArray(candidates) ? candidates.filter((u) => /^https?:\/\//i.test(String(u))) : [];
+  if (!urls.length) return null;
+
+  await acquireThumbSlot();
+  try {
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (pass > 0) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      for (const u of urls) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        try {
+          const res = await fetch(u, {
+            signal: controller.signal,
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              Referer: 'https://www.tiktok.com/',
+              Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+            },
+          });
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (res.ok && ct.startsWith('image/')) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (buf.length > 0) {
+              return `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`;
+            }
+          }
+        } catch (_) {
+          // try next candidate
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
+    return null;
+  } finally {
+    releaseThumbSlot();
+  }
+}
+
 module.exports = {
   isChannelUrl,
   normalizeChannelInput,
@@ -593,4 +797,5 @@ module.exports = {
   inspectUrl,
   scanChannel,
   downloadTask,
+  fetchThumbnailDataUrl,
 };
