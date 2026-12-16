@@ -795,10 +795,24 @@ async function init() {
   });
 
   // --- TAB 2: CHANNEL SCANNER ---
+  document.getElementById('btn-channel-clear-dates').addEventListener('click', () => {
+    document.getElementById('channel-date-from').value = '';
+    document.getElementById('channel-date-to').value = '';
+  });
+
   document.getElementById('btn-scan-channel').addEventListener('click', async () => {
     const input = document.getElementById('channel-input').value.trim();
     const limit = Number(document.getElementById('channel-limit').value);
+    const dateFrom = document.getElementById('channel-date-from').value;
+    const dateTo = document.getElementById('channel-date-to').value;
     if (!input) return showToast('Vui lòng nhập @username hoặc link kênh TikTok', 'error');
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      return showToast('Ngày bắt đầu không thể lớn hơn ngày kết thúc', 'error');
+    }
+
+    const startTs = dateFrom ? Math.floor(new Date(`${dateFrom}T00:00:00`).getTime() / 1000) : 0;
+    const endTs = dateTo ? Math.floor(new Date(`${dateTo}T23:59:59.999`).getTime() / 1000) : 0;
+    const dateFilter = startTs || endTs ? { startTs, endTs } : null;
 
     const btn = document.getElementById('btn-scan-channel');
     const statusEl = document.getElementById('scan-status');
@@ -809,7 +823,7 @@ async function init() {
     statusEl.classList.remove('hidden');
 
     try {
-      const res = await window.api.scanChannel({ input, limit });
+      const res = await window.api.scanChannel({ input, limit, dateFilter });
       state.channelItems = res.videos || [];
       state.channelSelected = new Set(state.channelItems.map((v) => v.url));
       state.channelFilter = '';
@@ -817,9 +831,13 @@ async function init() {
       document.getElementById('channel-filter').value = '';
       document.getElementById('channel-result-name').textContent = `@${res.username}`;
       document.getElementById('channel-engine-badge').textContent = `Nguồn: ${res.engine}`;
-      statusEl.textContent = res.partialError
-        ? `Quét được ${state.channelItems.length} video của @${res.username} (dừng sớm: ${res.partialError}).`
-        : `Quét xong! Tìm thấy ${state.channelItems.length} video của @${res.username}.`;
+      if (res.emptyReason) {
+        statusEl.textContent = res.emptyReason;
+      } else {
+        statusEl.textContent = res.partialError
+          ? `Quét được ${state.channelItems.length} video của @${res.username} (dừng sớm: ${res.partialError}).`
+          : `Quét xong! Tìm thấy ${state.channelItems.length} video của @${res.username}.`;
+      }
       renderChannelResults();
     } catch (err) {
       statusEl.className = 'scan-status error';

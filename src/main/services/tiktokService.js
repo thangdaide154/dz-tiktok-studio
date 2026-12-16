@@ -225,6 +225,7 @@ function runYtdlpStreamEntries(args, { idleTimeoutMs = 90000, onEntry = null } =
     let lineBuf = '';
     let stderr = '';
     let timedOut = false;
+    let stoppedEarly = false;
     let settled = false;
 
     let timer = null;
@@ -238,13 +239,21 @@ function runYtdlpStreamEntries(args, { idleTimeoutMs = 90000, onEntry = null } =
     resetTimer();
 
     const processLine = (line) => {
+      if (stoppedEarly) return;
       const trimmed = line.trim();
       if (!trimmed || !trimmed.startsWith('{')) return;
       try {
         const parsed = JSON.parse(trimmed);
         if (parsed) {
           entries.push(parsed);
-          if (onEntry) onEntry(entries.length, parsed);
+          if (onEntry) {
+            const shouldContinue = onEntry(entries.length, parsed);
+            if (shouldContinue === false) {
+              stoppedEarly = true;
+              if (timer) clearTimeout(timer);
+              killProcessTree(child);
+            }
+          }
         }
       } catch (_) {
         // ignore non-json/truncated line
@@ -269,7 +278,7 @@ function runYtdlpStreamEntries(args, { idleTimeoutMs = 90000, onEntry = null } =
       if (settled) return;
       settled = true;
       if (entries.length > 0) {
-        return resolve({ entries, partialError: err.message });
+        return resolve({ entries, partialError: stoppedEarly ? null : err.message });
       }
       reject(err);
     });
@@ -281,7 +290,9 @@ function runYtdlpStreamEntries(args, { idleTimeoutMs = 90000, onEntry = null } =
       settled = true;
 
       if (entries.length > 0) {
-        const errMsg = timedOut
+        const errMsg = stoppedEarly
+          ? null
+          : timedOut
           ? 'Hết thời gian chờ trang tiếp theo (đã giữ lại các video đã quét)'
           : code !== 0
           ? stderr.trim() || `yt-dlp dừng ở mã ${code}`
@@ -409,8 +420,20 @@ async function inspectUrl(videoUrl, settings) {
   }
 }
 
-async function scanChannel(channelInput, limit = 50, settings, onProgress = null) {
+function matchesDateRange(uploadTimestamp, startTs, endTs) {
+  if (!startTs && !endTs) return true;
+  if (!uploadTimestamp || uploadTimestamp <= 0) return false;
+  if (startTs > 0 && uploadTimestamp < startTs) return false;
+  if (endTs > 0 && uploadTimestamp > endTs) return false;
+  return true;
+}
+
+async function scanChannel(channelInput, limit = 50, settings, onProgress = null, dateFilter = null) {
   const { username, url } = normalizeChannelInput(channelInput);
+  const startTs = Number(dateFilter?.startTs) || 0;
+  const endTs = Number(dateFilter?.endTs) || 0;
+  const hasDateFilter = startTs > 0 || endTs > 0;
+
   const args = [
     '--lazy-playlist',
     '--flat-playlist',
@@ -423,7 +446,7 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
   ];
 
   const numericLimit = Number(limit) || 0;
-  if (numericLimit > 0) {
+  if (!hasDateFilter && numericLimit > 0) {
     args.push('--playlist-end', String(numericLimit));
   }
   args.push(url);
@@ -431,28 +454,64 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
   if (onProgress) onProgress(`Đang quét kênh @${username} bằng yt-dlp...`);
 
   try {
+    const matchedVideos = [];
+    let consecutiveOlderCount = 0;
+
     const { entries, partialError } = await runYtdlpStreamEntries(args, {
       idleTimeoutMs: 90000,
-      onEntry: (count) => {
-        if (onProgress && (count === 1 || count % 25 === 0)) {
-          onProgress(`Đang quét kênh @${username}... đã lấy ${count} video`);
+      onEntry: (count, rawEntry) => {
+        const mapped = mapYtdlpEntry(rawEntry, username);
+        if (mapped && mapped.url) {
+          if (matchesDateRange(mapped.uploadTimestamp, startTs, endTs)) {
+            matchedVideos.push(mapped);
+            if (numericLimit > 0 && matchedVideos.length >= numericLimit) {
+              return false;
+            }
+          }
+
+          // Skip pinned videos (first 3 items) before checking early-stop cutoff
+          if (startTs > 0 && count > 3 && mapped.uploadTimestamp > 0) {
+            if (mapped.uploadTimestamp < startTs) {
+              consecutiveOlderCount += 1;
+              if (consecutiveOlderCount >= 15) {
+                return false;
+              }
+            } else {
+              consecutiveOlderCount = 0;
+            }
+          }
         }
+
+        if (onProgress && (count === 1 || count % 25 === 0)) {
+          onProgress(
+            hasDateFilter
+              ? `Đang quét kênh @${username}... đã duyệt ${count} video (khớp ngày: ${matchedVideos.length})`
+              : `Đang quét kênh @${username}... đã lấy ${count} video`
+          );
+        }
+        return true;
       },
     });
 
-    const videos = entries
-      .filter(Boolean)
-      .map((entry) => mapYtdlpEntry(entry, username))
-      .filter((v) => v.url);
-
-    if (videos.length > 0) {
+    if (matchedVideos.length > 0) {
       return {
         username,
         engine: 'yt-dlp',
         partialError: partialError || null,
-        videos: numericLimit > 0 ? videos.slice(0, numericLimit) : videos,
+        videos: numericLimit > 0 ? matchedVideos.slice(0, numericLimit) : matchedVideos,
       };
     }
+
+    if (entries.length > 0 && hasDateFilter) {
+      return {
+        username,
+        engine: 'yt-dlp',
+        partialError: null,
+        videos: [],
+        emptyReason: 'Không có video nào nằm trong khoảng ngày tạo đã chọn.',
+      };
+    }
+
     throw new Error(partialError || `yt-dlp không tìm thấy video nào trên kênh @${username}`);
   } catch (ytdlpErr) {
     if (!settings?.useFallbackApi) {
@@ -462,13 +521,16 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
       onProgress(`yt-dlp gặp trở ngại (${ytdlpErr.message.slice(0, 60)}), chuyển sang Fallback API...`);
     }
     try {
-      const videos = await fallbackApi.fetchUserPosts(username, numericLimit, (count) => {
+      const rawVideos = await fallbackApi.fetchUserPosts(username, hasDateFilter ? 0 : numericLimit, (count) => {
         if (onProgress) onProgress(`Đang quét qua Fallback API... đã thấy ${count} video`);
       });
+      const filtered = hasDateFilter
+        ? rawVideos.filter((v) => matchesDateRange(v.uploadTimestamp, startTs, endTs))
+        : rawVideos;
       return {
         username,
         engine: 'tikwm',
-        videos,
+        videos: numericLimit > 0 ? filtered.slice(0, numericLimit) : filtered,
       };
     } catch (fallbackErr) {
       throw new Error(`yt-dlp: ${ytdlpErr.message.slice(0, 120)} | Fallback API: ${fallbackErr.message}`);

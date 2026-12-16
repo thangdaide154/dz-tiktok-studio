@@ -144,13 +144,19 @@ function registerIpc() {
     return { count, errors };
   });
 
-  ipcMain.handle('tiktok:scanChannel', async (_event, { input, limit }) => {
+  ipcMain.handle('tiktok:scanChannel', async (_event, { input, limit, dateFilter }) => {
     const settings = settingsStore.loadSettings();
-    return await tiktokService.scanChannel(input, limit, settings, (msg) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('scan:progress', msg);
-      }
-    });
+    return await tiktokService.scanChannel(
+      input,
+      limit,
+      settings,
+      (msg) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('scan:progress', msg);
+        }
+      },
+      dateFilter
+    );
   });
 
   ipcMain.handle('tiktok:scanByIds', async (_event, { channelInput, idsText }) => {

@@ -373,6 +373,27 @@ body {
   flex-wrap: wrap;
 }
 
+.channel-date-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.date-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.input-date {
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color-scheme: dark;
+}
+
 .scan-status {
   padding: 10px 12px;
   border-radius: 8px;

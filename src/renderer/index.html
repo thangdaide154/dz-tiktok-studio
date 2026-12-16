@@ -177,6 +177,19 @@
             </select>
             <button class="btn btn-primary" id="btn-scan-channel">🔎 Quét Kênh</button>
           </div>
+          <div class="channel-date-bar">
+            <span class="inline-label">📅 Lọc ngày tạo:</span>
+            <label class="date-field">
+              <span>Từ</span>
+              <input type="date" id="channel-date-from" class="input input-date" />
+            </label>
+            <label class="date-field">
+              <span>Đến</span>
+              <input type="date" id="channel-date-to" class="input input-date" />
+            </label>
+            <button class="btn btn-ghost btn-sm" id="btn-channel-clear-dates" type="button">✕ Xóa ngày</button>
+            <span class="muted">(Để trống = quét tất cả các ngày)</span>
+          </div>
           <div id="scan-status" class="scan-status hidden"></div>
         </div>
 
