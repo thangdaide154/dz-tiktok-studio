@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const binaries = require('./services/binaries');
 const settingsStore = require('./services/settingsStore');
 const tiktokService = require('./services/tiktokService');
+const previewProxy = require('./services/previewProxy');
 const QueueManager = require('./services/queueManager');
 
 let mainWindow = null;
@@ -179,6 +180,11 @@ function registerIpc() {
     return await tiktokService.fetchThumbnailDataUrl(candidates);
   });
 
+  ipcMain.handle('tiktok:getPreviewStream', async (_event, videoUrl) => {
+    const settings = settingsStore.loadSettings();
+    return await tiktokService.getPreviewStream(videoUrl, settings);
+  });
+
   ipcMain.handle('queue:get', () => {
     return queueManager ? queueManager.getSnapshot() : [];
   });
@@ -226,6 +232,7 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (queueManager) queueManager.cancelAll();
+  previewProxy.close();
   if (process.platform !== 'darwin') {
     app.quit();
   }

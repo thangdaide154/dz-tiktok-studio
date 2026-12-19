@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src 'self' http://127.0.0.1:* https: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
   <title>DZ Tiktok Studio - Design by Thắng Đại Đế</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -548,6 +548,47 @@
         <button class="btn btn-ghost" id="btn-modal-cancel" type="button">Hủy</button>
         <button class="btn btn-secondary" id="btn-modal-use-default" type="button">📂 Tải Về Mặc Định</button>
         <button class="btn btn-primary" id="btn-modal-confirm" type="button">⬇ Tải Về Thư Mục Này</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal xem clip online -->
+  <div id="video-preview-modal" class="modal-backdrop hidden">
+    <div class="preview-modal-card">
+      <div class="preview-modal-top">
+        <div class="preview-modal-title-wrap">
+          <span id="preview-modal-index" class="pill">#1 / 1</span>
+          <span id="preview-modal-engine" class="pill hidden"></span>
+          <span id="preview-modal-author" class="muted"></span>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btn-preview-close" type="button">✕ Đóng</button>
+      </div>
+
+      <div class="preview-modal-body">
+        <div class="preview-player-stage">
+          <video id="preview-video-el" class="preview-video-el" controls autoplay playsinline></video>
+          <div id="preview-player-overlay" class="preview-player-overlay hidden">
+            <div id="preview-player-status">Đang tải luồng phát video...</div>
+          </div>
+        </div>
+
+        <div class="preview-meta-side">
+          <div id="preview-modal-title" class="preview-full-title"></div>
+          <div id="preview-modal-stats" class="preview-stats-list"></div>
+
+          <label class="checkbox-row preview-select-box">
+            <input type="checkbox" id="preview-modal-select-chk" />
+            <span>Chọn video này để tải hàng loạt</span>
+          </label>
+
+          <div class="preview-side-actions">
+            <button class="btn btn-primary btn-full" id="btn-preview-download-one" type="button">⬇ Tải Video Này</button>
+            <div class="preview-nav-row">
+              <button class="btn btn-secondary flex-1" id="btn-preview-prev" type="button">◀ Video trước</button>
+              <button class="btn btn-secondary flex-1" id="btn-preview-next" type="button">Video tiếp ▶</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('api', {
   scanByIds: (payload) => ipcRenderer.invoke('tiktok:scanByIds', payload),
   enqueueByIds: (payload) => ipcRenderer.invoke('tiktok:enqueueByIds', payload),
   fetchThumbnail: (candidates) => ipcRenderer.invoke('thumb:fetch', candidates),
+  getPreviewStream: (videoUrl) => ipcRenderer.invoke('tiktok:getPreviewStream', videoUrl),
 
   getQueue: () => ipcRenderer.invoke('queue:get'),
   enqueue: (payload) => ipcRenderer.invoke('queue:enqueue', payload),

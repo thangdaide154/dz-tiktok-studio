@@ -3,6 +3,7 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 const { getYtdlpPath, getFfmpegPath } = require('./binaries');
 const fallbackApi = require('./fallbackApi');
+const previewProxy = require('./previewProxy');
 
 function isChannelUrl(input) {
   const raw = String(input || '').trim();
@@ -849,6 +850,117 @@ async function fetchThumbnailDataUrl(candidates) {
   }
 }
 
+const previewCache = new Map(); // videoUrl -> { data, cachedAt }
+
+function formatCookieHeader(rawCookies) {
+  if (!rawCookies) return '';
+  const skipKeys = new Set(['domain', 'path', 'expires', 'max-age', 'samesite', 'secure', 'httponly', 'priority']);
+  const pairs = [];
+  for (const part of String(rawCookies).split(';')) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    if (!key || skipKeys.has(key.toLowerCase())) continue;
+    pairs.push(trimmed);
+  }
+  return pairs.join('; ');
+}
+
+async function getPreviewStream(videoUrl, settings) {
+  const cached = previewCache.get(videoUrl);
+  if (cached && Date.now() - cached.cachedAt < 10 * 60 * 1000) {
+    return cached.data;
+  }
+
+  await previewProxy.ensureStarted();
+
+  let primary = null;
+  let secondary = null;
+  let lastError = null;
+
+  // 1. Try TikWM first for instant (~1s) H.264 preview (supports both normal & shop-cart videos)
+  if (settings?.useFallbackApi !== false) {
+    try {
+      const tw = await fallbackApi.fetchVideoInfo(videoUrl);
+      const sdUrl = tw.directUrls?.nowm_720 || tw.directUrls?.nowm;
+      const hdUrl = tw.directUrls?.nowm;
+      if (sdUrl) {
+        primary = {
+          url: sdUrl,
+          headers: {},
+          engine: 'tikwm',
+          title: tw.title || '',
+          duration: tw.duration || 0,
+          playCount: tw.playCount || 0,
+          diggCount: tw.diggCount || 0,
+        };
+        if (hdUrl && hdUrl !== sdUrl) {
+          secondary = { url: hdUrl, headers: {}, engine: 'tikwm-hd' };
+        }
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  // 2. Fallback to yt-dlp (with properly formatted Cookie header) if TikWM unavailable
+  if (!primary) {
+    const args = [
+      '--dump-single-json',
+      '--no-playlist',
+      '--no-warnings',
+      '--encoding',
+      'utf-8',
+      '-f',
+      'best[vcodec^=avc][acodec!=none][format_id!*=download]/best[vcodec!=none][acodec!=none][format_id!*=download]/best[vcodec!=none]',
+      ...buildCookieArgs(settings),
+      videoUrl,
+    ];
+    try {
+      const info = await runYtdlpJson(args, 30000);
+      if (info && info.url) {
+        const headers = { ...(info.http_headers || {}) };
+        const cookieHdr = formatCookieHeader(info.cookies);
+        if (cookieHdr && !headers.Cookie && !headers.cookie) {
+          headers.Cookie = cookieHdr;
+        }
+        primary = {
+          url: info.url,
+          headers,
+          engine: 'yt-dlp',
+          title: info.title || info.fulltitle || '',
+          duration: Number(info.duration) || 0,
+          playCount: Number(info.view_count) || 0,
+          diggCount: Number(info.like_count) || 0,
+        };
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (!primary) {
+    throw lastError || new Error('Không lấy được link phát video xem trước');
+  }
+
+  const streamUrl = previewProxy.registerStream(primary.url, primary.headers);
+  const fallbackStreamUrl = secondary ? previewProxy.registerStream(secondary.url, secondary.headers) : null;
+
+  const result = {
+    streamUrl,
+    fallbackStreamUrl,
+    engine: primary.engine,
+    title: primary.title,
+    duration: primary.duration,
+    playCount: primary.playCount,
+    diggCount: primary.diggCount,
+  };
+
+  previewCache.set(videoUrl, { data: result, cachedAt: Date.now() });
+  return result;
+}
+
 module.exports = {
   isChannelUrl,
   normalizeChannelInput,
@@ -860,4 +972,5 @@ module.exports = {
   scanChannel,
   downloadTask,
   fetchThumbnailDataUrl,
+  getPreviewStream,
 };

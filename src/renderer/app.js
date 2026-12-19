@@ -181,7 +181,15 @@ function attachThumbFallbacks(container) {
   });
 }
 
-function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode = 'grid', onQuickDownload = null) {
+function renderVideoCardGrid(
+  containerId,
+  items,
+  selectedSet,
+  onToggle,
+  viewMode = 'grid',
+  onQuickDownload = null,
+  onPreview = null
+) {
   const container = document.getElementById(containerId);
   if (!items.length) {
     container.className = 'video-list-view';
@@ -218,11 +226,18 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
                 ${likes ? `<span>♥ ${likes}</span>` : ''}
               </div>
             </div>
-            ${
-              onQuickDownload
-                ? `<button class="btn btn-secondary btn-sm btn-quick-dl" data-key="${escapeHtml(key)}">⬇ Tải</button>`
-                : ''
-            }
+            <div class="video-row-actions">
+              ${
+                onPreview
+                  ? `<button class="btn btn-ghost btn-sm btn-quick-preview" data-idx="${idx}" type="button">▶ Xem</button>`
+                  : ''
+              }
+              ${
+                onQuickDownload
+                  ? `<button class="btn btn-secondary btn-sm btn-quick-dl" data-key="${escapeHtml(key)}" type="button">⬇ Tải</button>`
+                  : ''
+              }
+            </div>
           </div>
         `;
       })
@@ -232,7 +247,7 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
 
     container.querySelectorAll('.video-row').forEach((row) => {
       row.addEventListener('click', (e) => {
-        if (e.target.closest('.btn-quick-dl')) return;
+        if (e.target.closest('.btn-quick-dl') || e.target.closest('.btn-quick-preview')) return;
         const key = row.dataset.key;
         const checkbox = row.querySelector('.video-row-check');
         if (e.target !== checkbox) {
@@ -242,6 +257,16 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
         row.classList.toggle('selected', checkbox.checked);
       });
     });
+
+    if (onPreview) {
+      container.querySelectorAll('.btn-quick-preview').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.dataset.idx);
+          if (!Number.isNaN(idx) && items[idx]) onPreview(items, idx);
+        });
+      });
+    }
 
     if (onQuickDownload) {
       container.querySelectorAll('.btn-quick-dl').forEach((btn) => {
@@ -274,6 +299,11 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
             ${buildThumbImgHtml(item)}
             <input type="checkbox" class="video-check" ${isSelected ? 'checked' : ''} />
             <span class="index-badge">#${idx + 1}</span>
+            ${
+              onPreview
+                ? `<button class="btn-card-play" data-idx="${idx}" type="button" title="Xem clip online">▶</button>`
+                : ''
+            }
             ${dur ? `<span class="duration-badge">${dur}</span>` : ''}
           </div>
           <div class="video-info">
@@ -291,8 +321,19 @@ function renderVideoCardGrid(containerId, items, selectedSet, onToggle, viewMode
 
   attachThumbFallbacks(container);
 
+  if (onPreview) {
+    container.querySelectorAll('.btn-card-play').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.dataset.idx);
+        if (!Number.isNaN(idx) && items[idx]) onPreview(items, idx);
+      });
+    });
+  }
+
   container.querySelectorAll('.video-card').forEach((card) => {
     card.addEventListener('click', (e) => {
+      if (e.target.closest('.btn-card-play')) return;
       const key = card.dataset.key;
       const checkbox = card.querySelector('.video-check');
       if (e.target !== checkbox) {
@@ -308,10 +349,23 @@ function renderBatchPreview() {
   const wrap = document.getElementById('batch-preview-wrap');
   wrap.classList.remove('hidden');
   document.getElementById('batch-preview-count').textContent = state.batchItems.length;
-  renderVideoCardGrid('batch-preview-list', state.batchItems, state.batchSelected, (key, checked) => {
-    if (checked) state.batchSelected.add(key);
-    else state.batchSelected.delete(key);
-  });
+  renderVideoCardGrid(
+    'batch-preview-list',
+    state.batchItems,
+    state.batchSelected,
+    (key, checked) => {
+      if (checked) state.batchSelected.add(key);
+      else state.batchSelected.delete(key);
+    },
+    'grid',
+    null,
+    (list, idx) =>
+      openVideoPreview(list, idx, {
+        selectedSet: state.batchSelected,
+        formatSelectId: 'batch-format',
+        onSelectionChanged: () => renderBatchPreview(),
+      })
+  );
 }
 
 function renderChannelResults() {
@@ -357,7 +411,13 @@ function renderChannelResults() {
       const format = document.getElementById('channel-format').value;
       await window.api.enqueue({ videos: [item], format, downloadDir });
       showToast(`Đã thêm "${item.title.slice(0, 35)}..." vào hàng đợi`, 'success');
-    }
+    },
+    (list, idx) =>
+      openVideoPreview(list, idx, {
+        selectedSet: state.channelSelected,
+        formatSelectId: 'channel-format',
+        onSelectionChanged: () => renderChannelResults(),
+      })
   );
 }
 
@@ -401,7 +461,13 @@ function renderIdScanResults() {
       const format = document.getElementById('idscan-format').value;
       await window.api.enqueue({ videos: [item], format, downloadDir });
       showToast(`Đã thêm "${item.title.slice(0, 35)}..." vào hàng đợi`, 'success');
-    }
+    },
+    (list, idx) =>
+      openVideoPreview(list, idx, {
+        selectedSet: state.idScanSelected,
+        formatSelectId: 'idscan-format',
+        onSelectionChanged: () => renderIdScanResults(),
+      })
   );
 }
 
@@ -622,6 +688,175 @@ function promptDownloadDestination(summaryText) {
     confirmBtn.addEventListener('click', onConfirm);
     modal.addEventListener('click', onBackdrop);
   });
+}
+
+const previewModalState = {
+  items: [],
+  index: 0,
+  options: null,
+  loadToken: 0,
+  fallbackUrl: null,
+  usedFallback: false,
+  initialized: false,
+};
+
+function closeVideoPreview() {
+  const modal = document.getElementById('video-preview-modal');
+  const videoEl = document.getElementById('preview-video-el');
+  previewModalState.loadToken += 1;
+  videoEl.pause();
+  videoEl.removeAttribute('src');
+  videoEl.load();
+  modal.classList.add('hidden');
+}
+
+function initVideoPreviewModal() {
+  if (previewModalState.initialized) return;
+  previewModalState.initialized = true;
+
+  const modal = document.getElementById('video-preview-modal');
+  const videoEl = document.getElementById('preview-video-el');
+  const overlay = document.getElementById('preview-player-overlay');
+  const statusEl = document.getElementById('preview-player-status');
+  const selectChk = document.getElementById('preview-modal-select-chk');
+
+  document.getElementById('btn-preview-close').addEventListener('click', closeVideoPreview);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeVideoPreview();
+  });
+
+  document.getElementById('btn-preview-prev').addEventListener('click', () => {
+    if (previewModalState.index > 0) {
+      openVideoPreview(previewModalState.items, previewModalState.index - 1, previewModalState.options);
+    }
+  });
+
+  document.getElementById('btn-preview-next').addEventListener('click', () => {
+    if (previewModalState.index < previewModalState.items.length - 1) {
+      openVideoPreview(previewModalState.items, previewModalState.index + 1, previewModalState.options);
+    }
+  });
+
+  selectChk.addEventListener('change', () => {
+    const item = previewModalState.items[previewModalState.index];
+    const opts = previewModalState.options;
+    if (!item || !opts?.selectedSet) return;
+    if (selectChk.checked) opts.selectedSet.add(item.url);
+    else opts.selectedSet.delete(item.url);
+    if (opts.onSelectionChanged) opts.onSelectionChanged();
+  });
+
+  document.getElementById('btn-preview-download-one').addEventListener('click', async () => {
+    const item = previewModalState.items[previewModalState.index];
+    if (!item) return;
+    const downloadDir = await promptDownloadDestination('1 video');
+    if (!downloadDir) return;
+    const fmtId = previewModalState.options?.formatSelectId;
+    const format = fmtId ? document.getElementById(fmtId).value : state.settings?.defaultFormat || 'nowm';
+    await window.api.enqueue({ videos: [item], format, downloadDir });
+    showToast(`Đã thêm "${(item.title || 'video').slice(0, 35)}..." vào hàng đợi`, 'success');
+  });
+
+  videoEl.addEventListener('error', () => {
+    if (!videoEl.getAttribute('src')) return;
+    if (previewModalState.fallbackUrl && !previewModalState.usedFallback) {
+      previewModalState.usedFallback = true;
+      overlay.className = 'preview-player-overlay';
+      statusEl.textContent = 'Đang chuyển luồng phát dự phòng...';
+      overlay.classList.remove('hidden');
+      videoEl.src = previewModalState.fallbackUrl;
+      videoEl.play().catch(() => {});
+      return;
+    }
+    overlay.className = 'preview-player-overlay error';
+    statusEl.textContent = 'Không phát được video này trực tiếp (bạn vẫn có thể bấm Tải Video Này).';
+    overlay.classList.remove('hidden');
+  });
+
+  videoEl.addEventListener('canplay', () => {
+    overlay.classList.add('hidden');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (modal.classList.contains('hidden')) return;
+    if (e.key === 'Escape') {
+      closeVideoPreview();
+    } else if (e.key === 'ArrowLeft' && previewModalState.index > 0) {
+      openVideoPreview(previewModalState.items, previewModalState.index - 1, previewModalState.options);
+    } else if (e.key === 'ArrowRight' && previewModalState.index < previewModalState.items.length - 1) {
+      openVideoPreview(previewModalState.items, previewModalState.index + 1, previewModalState.options);
+    }
+  });
+}
+
+async function openVideoPreview(items, index, options = {}) {
+  initVideoPreviewModal();
+  const item = items[index];
+  if (!item) return;
+
+  previewModalState.items = items;
+  previewModalState.index = index;
+  previewModalState.options = options;
+  previewModalState.loadToken += 1;
+  previewModalState.fallbackUrl = null;
+  previewModalState.usedFallback = false;
+  const myToken = previewModalState.loadToken;
+
+  const modal = document.getElementById('video-preview-modal');
+  const videoEl = document.getElementById('preview-video-el');
+  const overlay = document.getElementById('preview-player-overlay');
+  const statusEl = document.getElementById('preview-player-status');
+  const enginePill = document.getElementById('preview-modal-engine');
+
+  document.getElementById('preview-modal-index').textContent = `#${index + 1} / ${items.length}`;
+  document.getElementById('preview-modal-author').textContent = `@${item.author || 'tiktok'}`;
+  document.getElementById('preview-modal-title').textContent = item.title || item.url;
+
+  const dur = formatDuration(item.duration);
+  const views = formatNumber(item.playCount);
+  const likes = formatNumber(item.diggCount);
+  const dateStr = formatUploadDate(item.uploadTimestamp, item.id);
+  const statsParts = [];
+  if (dateStr) statsParts.push(`<span>📅 ${escapeHtml(dateStr)}</span>`);
+  if (dur) statsParts.push(`<span>⏱ ${escapeHtml(dur)}</span>`);
+  if (views) statsParts.push(`<span>👁 ${escapeHtml(views)}</span>`);
+  if (likes) statsParts.push(`<span>♥ ${escapeHtml(likes)}</span>`);
+  document.getElementById('preview-modal-stats').innerHTML = statsParts.join('');
+
+  const selectChk = document.getElementById('preview-modal-select-chk');
+  selectChk.checked = Boolean(options?.selectedSet?.has(item.url));
+  document.getElementById('btn-preview-prev').disabled = index <= 0;
+  document.getElementById('btn-preview-next').disabled = index >= items.length - 1;
+
+  enginePill.classList.add('hidden');
+  videoEl.pause();
+  videoEl.removeAttribute('src');
+  videoEl.load();
+  overlay.className = 'preview-player-overlay';
+  statusEl.textContent = '⏳ Đang lấy luồng phát video online...';
+  overlay.classList.remove('hidden');
+  modal.classList.remove('hidden');
+
+  try {
+    const stream = await window.api.getPreviewStream(item.url);
+    if (myToken !== previewModalState.loadToken) return;
+
+    previewModalState.fallbackUrl = stream.fallbackStreamUrl || null;
+    if (stream.engine) {
+      enginePill.textContent = `Nguồn: ${stream.engine}`;
+      enginePill.classList.remove('hidden');
+    }
+    if (!item.title && stream.title) {
+      document.getElementById('preview-modal-title').textContent = stream.title;
+    }
+
+    videoEl.src = stream.streamUrl;
+    videoEl.play().catch(() => {});
+  } catch (err) {
+    if (myToken !== previewModalState.loadToken) return;
+    overlay.className = 'preview-player-overlay error';
+    statusEl.textContent = `Không tải được xem trước: ${err.message}`;
+  }
 }
 
 function populateSettingsUI(settings) {
