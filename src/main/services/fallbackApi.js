@@ -116,6 +116,34 @@ async function fetchVideoInfo(videoUrl) {
   };
 }
 
+function mapTikwmVideo(v, fallbackAuthor = 'unknown') {
+  const videoId = String(v.video_id || v.id || '');
+  const authorId = v.author?.unique_id || fallbackAuthor;
+  return {
+    id: videoId,
+    url: `https://www.tiktok.com/@${authorId}/video/${videoId}`,
+    title: v.title || `TikTok ${videoId}`,
+    author: authorId,
+    authorName: v.author?.nickname || authorId,
+    duration: Number(v.duration) || 0,
+    thumbnail: normalizeTikwmUrl(v.cover || v.origin_cover),
+    fallbackThumbnail: normalizeTikwmUrl(v.origin_cover),
+    thumbCandidates: [normalizeTikwmUrl(v.cover), normalizeTikwmUrl(v.origin_cover)].filter(Boolean),
+    uploadTimestamp: Number(v.create_time) || 0,
+    playCount: v.play_count || 0,
+    diggCount: v.digg_count || 0,
+    source: 'tikwm',
+    directUrls: {
+      nowm: normalizeTikwmUrl(v.hdplay || v.play),
+      nowm_2k: normalizeTikwmUrl(v.hdplay || v.play),
+      nowm_1080: normalizeTikwmUrl(v.hdplay || v.play),
+      nowm_720: normalizeTikwmUrl(v.play || v.hdplay),
+      wm: normalizeTikwmUrl(v.wmplay || v.play),
+      mp3: normalizeTikwmUrl(v.music || v.music_info?.play),
+    },
+  };
+}
+
 async function fetchUserPosts(username, limit = 50, onBatch = null) {
   const cleanUser = String(username || '').replace(/^@+/, '').trim();
   if (!cleanUser) {
@@ -138,28 +166,7 @@ async function fetchUserPosts(username, limit = 50, onBatch = null) {
 
     const videos = Array.isArray(json.data.videos) ? json.data.videos : [];
     for (const v of videos) {
-      const videoId = String(v.video_id || v.id || '');
-      const authorId = v.author?.unique_id || cleanUser;
-      collected.push({
-        id: videoId,
-        url: `https://www.tiktok.com/@${authorId}/video/${videoId}`,
-        title: v.title || `TikTok ${videoId}`,
-        author: authorId,
-        authorName: v.author?.nickname || authorId,
-        duration: Number(v.duration) || 0,
-        thumbnail: normalizeTikwmUrl(v.cover || v.origin_cover),
-        fallbackThumbnail: normalizeTikwmUrl(v.origin_cover),
-        thumbCandidates: [normalizeTikwmUrl(v.cover), normalizeTikwmUrl(v.origin_cover)].filter(Boolean),
-        uploadTimestamp: Number(v.create_time) || 0,
-        playCount: v.play_count || 0,
-        diggCount: v.digg_count || 0,
-        source: 'tikwm',
-        directUrls: {
-          nowm: normalizeTikwmUrl(v.hdplay || v.play),
-          wm: normalizeTikwmUrl(v.wmplay || v.play),
-          mp3: normalizeTikwmUrl(v.music || v.music_info?.play),
-        },
-      });
+      collected.push(mapTikwmVideo(v, cleanUser));
     }
 
     if (onBatch) {
@@ -176,6 +183,140 @@ async function fetchUserPosts(username, limit = 50, onBatch = null) {
   }
 
   return limit > 0 ? collected.slice(0, limit) : collected;
+}
+
+async function getChallengeInfo(tagName) {
+  const clean = String(tagName || '').replace(/^#+/, '').trim();
+  if (!clean) return null;
+  const endpoint = `${TIKWM_BASE}/api/challenge/info?challenge_name=${encodeURIComponent(clean)}`;
+  const json = await scheduleTikwmRequest(() => fetchJsonWithTimeout(endpoint, {}, 20000));
+  if (json && json.code === 0 && json.data && json.data.id) {
+    return json.data;
+  }
+  return null;
+}
+
+async function searchChallenges(keywords, count = 8) {
+  const clean = String(keywords || '').replace(/^#+/, '').trim();
+  if (!clean) return [];
+  const endpoint = `${TIKWM_BASE}/api/challenge/search?keywords=${encodeURIComponent(clean)}&count=${count}`;
+  const json = await scheduleTikwmRequest(() => fetchJsonWithTimeout(endpoint, {}, 20000));
+  if (!json || json.code !== 0 || !json.data) return [];
+  return Array.isArray(json.data.challenge_list) ? json.data.challenge_list : [];
+}
+
+async function fetchChallengePosts(challengeId, limit = 50, onBatch = null) {
+  const collected = [];
+  let cursor = 0;
+  let hasMore = true;
+  let pageCount = 0;
+
+  while (hasMore && (limit === 0 || collected.length < limit) && pageCount < 20) {
+    const count = limit > 0 ? Math.min(33, limit - collected.length) : 33;
+    const endpoint = `${TIKWM_BASE}/api/challenge/posts?challenge_id=${encodeURIComponent(challengeId)}&count=${count}&cursor=${cursor}`;
+    const json = await scheduleTikwmRequest(() => fetchJsonWithTimeout(endpoint, {}, 25000));
+    if (!json || json.code !== 0 || !json.data) {
+      if (collected.length > 0) break;
+      throw new Error(json?.msg || 'Không tải được video từ hashtag này');
+    }
+
+    const videos = Array.isArray(json.data.videos) ? json.data.videos : [];
+    for (const v of videos) {
+      collected.push(mapTikwmVideo(v));
+    }
+    if (onBatch) onBatch(collected.length);
+
+    hasMore = Boolean(json.data.hasMore) && videos.length > 0;
+    cursor = json.data.cursor || 0;
+    pageCount += 1;
+  }
+
+  return limit > 0 ? collected.slice(0, limit) : collected;
+}
+
+async function searchVideosByQuery(rawQuery, { mode = 'auto', limit = 50 } = {}, onProgress = null) {
+  const query = String(rawQuery || '').trim();
+  if (!query) throw new Error('Vui lòng nhập tên video hoặc #hashtag để tìm kiếm');
+
+  const isHashMode = mode === 'hashtag' || (mode === 'auto' && query.startsWith('#'));
+  const cleanQuery = query.replace(/^#+/, '').trim();
+  const numericLimit = Math.max(1, Number(limit) || 50);
+
+  if (isHashMode) {
+    if (onProgress) onProgress(`Đang tra cứu hashtag #${cleanQuery}...`);
+    let info = await getChallengeInfo(cleanQuery);
+    let matchedTags = await searchChallenges(cleanQuery, 8);
+    if (!info && matchedTags.length > 0) {
+      info = matchedTags[0];
+    }
+    if (!info || !info.id) {
+      throw new Error(`Không tìm thấy hashtag #${cleanQuery} trên TikTok`);
+    }
+    if (onProgress) onProgress(`Đang tải danh sách video thuộc #${info.cha_name}...`);
+    const videos = await fetchChallengePosts(info.id, numericLimit, (n) => {
+      if (onProgress) onProgress(`Đã tìm thấy ${n} video trong #${info.cha_name}...`);
+    });
+    if (!matchedTags.some((t) => String(t.id) === String(info.id))) {
+      matchedTags = [info, ...matchedTags];
+    }
+    return {
+      query,
+      resolvedMode: 'hashtag',
+      activeTag: info.cha_name,
+      matchedTags: matchedTags.slice(0, 8),
+      videos,
+    };
+  }
+
+  if (onProgress) onProgress(`Đang tìm chủ đề & hashtag phù hợp cho "${cleanQuery}"...`);
+  let matchedTags = await searchChallenges(cleanQuery, 8);
+  if (!matchedTags.length) {
+    const compact = cleanQuery.replace(/\s+/g, '');
+    const direct = await getChallengeInfo(compact);
+    if (direct) matchedTags = [direct];
+  }
+  if (!matchedTags.length) {
+    throw new Error(`Không tìm thấy video nào khớp với "${cleanQuery}"`);
+  }
+
+  const seenIds = new Set();
+  const collected = [];
+  const tagsToFetch = matchedTags.slice(0, 3);
+  for (let i = 0; i < tagsToFetch.length && collected.length < numericLimit; i += 1) {
+    const tag = tagsToFetch[i];
+    const remain = numericLimit - collected.length;
+    if (onProgress) onProgress(`Đang lấy video từ #${tag.cha_name} (${collected.length}/${numericLimit})...`);
+    try {
+      const posts = await fetchChallengePosts(tag.id, Math.min(remain + 10, 40));
+      for (const p of posts) {
+        if (p.id && !seenIds.has(p.id)) {
+          seenIds.add(p.id);
+          collected.push(p);
+        }
+      }
+    } catch (_) {
+      // continue to next tag
+    }
+  }
+
+  const tokens = cleanQuery.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+  const scored = collected.map((v) => {
+    const hay = `${v.title || ''} ${v.author || ''}`.toLowerCase();
+    let score = 0;
+    for (const tk of tokens) {
+      if (hay.includes(tk)) score += 1;
+    }
+    return { v, score };
+  });
+  scored.sort((a, b) => b.score - a.score || (b.v.playCount || 0) - (a.v.playCount || 0));
+
+  return {
+    query,
+    resolvedMode: 'keyword',
+    activeTag: tagsToFetch[0]?.cha_name || cleanQuery,
+    matchedTags: matchedTags.slice(0, 8),
+    videos: scored.slice(0, numericLimit).map((x) => x.v),
+  };
 }
 
 async function downloadDirectStream(directUrl, destPath, { signal, onProgress } = {}) {
@@ -233,5 +374,8 @@ module.exports = {
   sanitizeFileName,
   fetchVideoInfo,
   fetchUserPosts,
+  searchChallenges,
+  fetchChallengePosts,
+  searchVideosByQuery,
   downloadDirectStream,
 };

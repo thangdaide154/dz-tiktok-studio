@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   checkBinaries: () => ipcRenderer.invoke('binaries:check'),
   updateYtdlp: () => ipcRenderer.invoke('binaries:update'),
+  getBuildInfo: () => ipcRenderer.invoke('app:getBuildInfo'),
 
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
@@ -21,6 +22,16 @@ contextBridge.exposeInMainWorld('api', {
   enqueueByIds: (payload) => ipcRenderer.invoke('tiktok:enqueueByIds', payload),
   fetchThumbnail: (candidates) => ipcRenderer.invoke('thumb:fetch', candidates),
   getPreviewStream: (videoUrl) => ipcRenderer.invoke('tiktok:getPreviewStream', videoUrl),
+  searchVideos: (payload) => ipcRenderer.invoke('tiktok:searchVideos', payload),
+
+  getWatchlistState: () => ipcRenderer.invoke('watchlist:getState'),
+  updateWatchlistConfig: (config) => ipcRenderer.invoke('watchlist:updateConfig', config),
+  addWatchlistChannels: (payload) => ipcRenderer.invoke('watchlist:addChannels', payload),
+  updateWatchlistChannel: (payload) => ipcRenderer.invoke('watchlist:updateChannel', payload),
+  removeWatchlistChannel: (channelId) => ipcRenderer.invoke('watchlist:removeChannel', channelId),
+  checkWatchlistNow: () => ipcRenderer.invoke('watchlist:checkNow'),
+  markWatchlistRead: () => ipcRenderer.invoke('watchlist:markAllRead'),
+  clearWatchlistNotifications: () => ipcRenderer.invoke('watchlist:clearNotifications'),
 
   getQueue: () => ipcRenderer.invoke('queue:get'),
   enqueue: (payload) => ipcRenderer.invoke('queue:enqueue', payload),
@@ -43,5 +54,20 @@ contextBridge.exposeInMainWorld('api', {
     const listener = (_event, msg) => callback(msg);
     ipcRenderer.on('scanIds:progress', listener);
     return () => ipcRenderer.removeListener('scanIds:progress', listener);
+  },
+  onSearchProgress: (callback) => {
+    const listener = (_event, msg) => callback(msg);
+    ipcRenderer.on('search:progress', listener);
+    return () => ipcRenderer.removeListener('search:progress', listener);
+  },
+  onWatchlistUpdate: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('watchlist:update', listener);
+    return () => ipcRenderer.removeListener('watchlist:update', listener);
+  },
+  onNavigateTab: (callback) => {
+    const listener = (_event, tabId) => callback(tabId);
+    ipcRenderer.on('app:navigateTab', listener);
+    return () => ipcRenderer.removeListener('app:navigateTab', listener);
   },
 });

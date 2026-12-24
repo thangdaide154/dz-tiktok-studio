@@ -34,6 +34,15 @@
           <span class="nav-icon">🎯</span>
           <span>Tải Kênh + ID</span>
         </button>
+        <button class="nav-btn" data-tab="search">
+          <span class="nav-icon">🔍</span>
+          <span>Tìm Kiếm Video</span>
+        </button>
+        <button class="nav-btn" data-tab="watchlist">
+          <span class="nav-icon">🔔</span>
+          <span>Theo Dõi Kênh</span>
+          <span id="watchlist-badge" class="badge hidden">0</span>
+        </button>
         <button class="nav-btn" data-tab="queue">
           <span class="nav-icon">⚡</span>
           <span>Hàng Đợi Tải</span>
@@ -63,6 +72,7 @@
         <button class="btn btn-secondary btn-full" id="btn-open-download-dir">
           📂 Mở Thư Mục Lưu
         </button>
+        <div class="build-badge hidden" id="sidebar-build-info"></div>
       </div>
     </aside>
 
@@ -319,6 +329,157 @@
         </div>
       </section>
 
+      <!-- TAB: SEARCH VIDEO BY KEYWORD / HASHTAG -->
+      <section id="tab-search" class="tab-panel">
+        <header class="panel-header">
+          <h1>Tìm Kiếm Video Theo Tên & Hashtag</h1>
+          <p class="subtitle">Tìm nhanh video theo từ khóa tên sản phẩm, chủ đề hoặc #hashtag để xem trước và tải về.</p>
+        </header>
+
+        <div class="card">
+          <div class="channel-bar">
+            <input
+              type="text"
+              id="search-query"
+              class="input"
+              placeholder="Ví dụ: máy kéo giãn cổ, #rowanto, truyện ma..."
+            />
+            <select id="search-mode" class="select select-compact">
+              <option value="auto" selected>Tự động (# / Tên)</option>
+              <option value="hashtag">Theo Hashtag (#)</option>
+              <option value="keyword">Theo Tên / Chủ đề</option>
+            </select>
+            <select id="search-limit" class="select select-compact">
+              <option value="20">Tối đa 20 video</option>
+              <option value="50" selected>Tối đa 50 video</option>
+              <option value="100">Tối đa 100 video</option>
+              <option value="200">Tối đa 200 video</option>
+            </select>
+            <select id="search-format" class="select select-compact">
+              <option value="2k">MP4 2K / Siêu nét (No WM)</option>
+              <option value="1080">MP4 1080p Full HD (No WM)</option>
+              <option value="720">MP4 720p HD (No WM)</option>
+              <option value="nowm">MP4 Cao nhất (No WM)</option>
+              <option value="wm">MP4 Có Logo TikTok</option>
+              <option value="mp3">Chỉ âm thanh MP3</option>
+            </select>
+            <button class="btn btn-primary" id="btn-search-videos" type="button">🔍 Tìm Kiếm</button>
+          </div>
+          <div id="search-status" class="scan-status hidden"></div>
+          <div id="search-tags-bar" class="tag-chips-bar hidden"></div>
+        </div>
+
+        <div id="search-results-wrap" class="card hidden">
+          <div class="preview-toolbar">
+            <div class="toolbar-title-row">
+              <h2 id="search-title">Kết quả tìm kiếm</h2>
+              <span id="search-source-badge" class="source-pill hidden"></span>
+            </div>
+            <div class="toolbar-actions">
+              <div class="view-toggle" id="search-view-toggle">
+                <button class="view-toggle-btn active" data-view="grid" type="button">⊞ Lưới</button>
+                <button class="view-toggle-btn" data-view="list" type="button">☰ Danh sách</button>
+              </div>
+              <select id="search-grid-cols" class="select select-sm" title="Số cột hiển thị">
+                <option value="auto">Tự động</option>
+                <option value="2">2 cột</option>
+                <option value="3">3 cột</option>
+                <option value="4" selected>4 cột</option>
+                <option value="5">5 cột</option>
+                <option value="6">6 cột</option>
+                <option value="7">7 cột</option>
+                <option value="8">8 cột</option>
+                <option value="9">9 cột</option>
+                <option value="10">10 cột</option>
+              </select>
+              <button class="btn btn-ghost btn-sm" id="btn-search-select-all" type="button">Chọn tất cả</button>
+              <button class="btn btn-ghost btn-sm" id="btn-search-deselect-all" type="button">Bỏ chọn</button>
+              <button class="btn btn-primary btn-sm" id="btn-search-download-selected" type="button">⬇ Tải (0) Video</button>
+            </div>
+          </div>
+          <div id="search-video-grid" class="video-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB: WATCHLIST MONITOR -->
+      <section id="tab-watchlist" class="tab-panel">
+        <header class="panel-header row-between">
+          <div>
+            <h1>Theo Dõi Video Mới Theo Kênh</h1>
+            <p class="subtitle">Tự động quét kênh / danh sách kênh và gửi thông báo khi có video mới khớp từ khóa hoặc #hashtag.</p>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-primary" id="btn-watchlist-check-now" type="button">🔄 Kiểm Tra Ngay</button>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="watchlist-form-grid">
+            <div>
+              <label class="field-label" for="watchlist-channels-input">Kênh hoặc danh sách kênh (mỗi dòng 1 kênh: @username hoặc link TikTok)</label>
+              <textarea
+                id="watchlist-channels-input"
+                class="textarea textarea-compact"
+                placeholder="@daigia_congsu&#10;https://www.tiktok.com/@dupapaya"
+              ></textarea>
+            </div>
+            <div class="watchlist-form-right">
+              <div>
+                <label class="field-label" for="watchlist-keywords-input">Từ khóa / #Hashtag lọc thông báo (phân cách bởi dấu phẩy, để trống = báo mọi video mới)</label>
+                <input
+                  type="text"
+                  id="watchlist-keywords-input"
+                  class="input"
+                  placeholder="Ví dụ: #rowanto, tủ sấy, máy kéo giãn"
+                />
+              </div>
+              <div class="watchlist-config-row">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="watchlist-enabled" checked />
+                  <span>Tự động theo dõi ngầm</span>
+                </label>
+                <label class="inline-field">
+                  <span>Chu kỳ:</span>
+                  <select id="watchlist-interval" class="select select-sm">
+                    <option value="5">5 phút</option>
+                    <option value="15" selected>15 phút</option>
+                    <option value="30">30 phút</option>
+                    <option value="60">1 giờ</option>
+                    <option value="120">2 giờ</option>
+                  </select>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="watchlist-auto-dl" />
+                  <span>Tự tải video khớp về thư mục mặc định</span>
+                </label>
+                <button class="btn btn-primary" id="btn-watchlist-add" type="button">➕ Thêm Kênh Theo Dõi</button>
+              </div>
+            </div>
+          </div>
+          <div id="watchlist-status" class="scan-status hidden"></div>
+        </div>
+
+        <div class="watchlist-grid">
+          <div class="card">
+            <div class="preview-toolbar">
+              <h2>Danh sách kênh đang theo dõi (<span id="watchlist-channel-count">0</span>)</h2>
+            </div>
+            <div id="watchlist-channels-list" class="watchlist-channels-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="preview-toolbar">
+              <h2>Thông báo video mới khớp từ khóa (<span id="watchlist-notif-count">0</span>)</h2>
+              <div class="toolbar-actions">
+                <button class="btn btn-ghost btn-sm" id="btn-watchlist-mark-read" type="button">✓ Đã đọc hết</button>
+                <button class="btn btn-danger-ghost btn-sm" id="btn-watchlist-clear-notifs" type="button">🗑 Xóa lịch sử</button>
+              </div>
+            </div>
+            <div id="watchlist-notifications-list" class="watchlist-notifs-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 3: DOWNLOAD QUEUE -->
       <section id="tab-queue" class="tab-panel">
         <header class="panel-header row-between">
@@ -454,6 +615,13 @@
               <div>
                 <div class="engine-title">FFmpeg (Hỗ trợ MP3 & ghép video HD)</div>
                 <div class="muted" id="setting-ffmpeg-info">Đang kiểm tra...</div>
+              </div>
+            </div>
+
+            <div class="engine-box">
+              <div>
+                <div class="engine-title">Phiên bản đóng gói ứng dụng</div>
+                <div class="muted" id="setting-build-info">Đang đọc thông tin bản dựng...</div>
               </div>
             </div>
 

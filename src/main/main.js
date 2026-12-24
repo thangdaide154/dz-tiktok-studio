@@ -6,18 +6,40 @@ const settingsStore = require('./services/settingsStore');
 const tiktokService = require('./services/tiktokService');
 const previewProxy = require('./services/previewProxy');
 const QueueManager = require('./services/queueManager');
+const WatchlistMonitor = require('./services/watchlistMonitor');
 
 let mainWindow = null;
 let queueManager = null;
+let watchlistMonitor = null;
+
+function loadBuildInfo() {
+  try {
+    const p = path.join(__dirname, 'buildInfo.json');
+    if (fs.existsSync(p)) {
+      return JSON.parse(fs.readFileSync(p, 'utf8'));
+    }
+  } catch (_) {}
+  return {
+    version: app.getVersion(),
+    buildDateDisplay: '',
+    dailyBuild: 1,
+    buildTag: '',
+    label: `Phiên bản ${app.getVersion()}`,
+  };
+}
 
 function createWindow() {
+  const buildInfo = loadBuildInfo();
+  const titleSuffix = buildInfo.buildDateDisplay
+    ? ` (${buildInfo.buildDateDisplay} #${buildInfo.dailyBuild})`
+    : '';
   mainWindow = new BrowserWindow({
     width: 1180,
     height: 780,
     minWidth: 940,
     minHeight: 640,
     backgroundColor: '#0b0e14',
-    title: 'DZ Tiktok Studio - Design by Thắng Đại Đế',
+    title: `DZ Tiktok Studio${titleSuffix} - Design by Thắng Đại Đế`,
     icon: path.join(__dirname, '..', 'renderer', 'assets', 'app-icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -185,6 +207,51 @@ function registerIpc() {
     return await tiktokService.getPreviewStream(videoUrl, settings);
   });
 
+  ipcMain.handle('app:getBuildInfo', () => {
+    return loadBuildInfo();
+  });
+
+  ipcMain.handle('tiktok:searchVideos', async (_event, payload) => {
+    return await tiktokService.searchVideos(payload, (msg) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('search:progress', msg);
+      }
+    });
+  });
+
+  ipcMain.handle('watchlist:getState', () => {
+    return watchlistMonitor ? watchlistMonitor.getState() : null;
+  });
+
+  ipcMain.handle('watchlist:updateConfig', (_event, config) => {
+    return watchlistMonitor ? watchlistMonitor.updateConfig(config) : null;
+  });
+
+  ipcMain.handle('watchlist:addChannels', async (_event, { channelsInput, keywordsText }) => {
+    if (!watchlistMonitor) return null;
+    return await watchlistMonitor.addChannels(channelsInput, keywordsText);
+  });
+
+  ipcMain.handle('watchlist:updateChannel', (_event, { channelId, updates }) => {
+    return watchlistMonitor ? watchlistMonitor.updateChannel(channelId, updates) : null;
+  });
+
+  ipcMain.handle('watchlist:removeChannel', (_event, channelId) => {
+    return watchlistMonitor ? watchlistMonitor.removeChannel(channelId) : null;
+  });
+
+  ipcMain.handle('watchlist:checkNow', async () => {
+    return watchlistMonitor ? await watchlistMonitor.checkAllChannels({ manual: true }) : null;
+  });
+
+  ipcMain.handle('watchlist:markAllRead', () => {
+    return watchlistMonitor ? watchlistMonitor.markAllRead() : null;
+  });
+
+  ipcMain.handle('watchlist:clearNotifications', () => {
+    return watchlistMonitor ? watchlistMonitor.clearNotifications() : null;
+  });
+
   ipcMain.handle('queue:get', () => {
     return queueManager ? queueManager.getSnapshot() : [];
   });
@@ -214,14 +281,33 @@ function registerIpc() {
 }
 
 app.whenReady().then(() => {
+  app.setAppUserModelId('com.dzgroup.tiktokstudio');
+
   queueManager = new QueueManager((snapshot) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('queue:update', snapshot);
     }
   });
 
+  watchlistMonitor = new WatchlistMonitor({
+    queueManager,
+    onUpdate: (wlState) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('watchlist:update', wlState);
+      }
+    },
+    onNotificationClick: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+        mainWindow.webContents.send('app:navigateTab', 'watchlist');
+      }
+    },
+  });
+
   registerIpc();
   createWindow();
+  watchlistMonitor.start();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -231,6 +317,7 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  if (watchlistMonitor) watchlistMonitor.stop();
   if (queueManager) queueManager.cancelAll();
   previewProxy.close();
   if (process.platform !== 'darwin') {

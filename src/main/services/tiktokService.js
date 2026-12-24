@@ -961,6 +961,10 @@ async function getPreviewStream(videoUrl, settings) {
   return result;
 }
 
+async function searchVideos({ query, mode = 'auto', limit = 50 }, onProgress = null) {
+  return await fallbackApi.searchVideosByQuery(query, { mode, limit }, onProgress);
+}
+
 module.exports = {
   isChannelUrl,
   normalizeChannelInput,
@@ -970,6 +974,7 @@ module.exports = {
   scanChannelByIds,
   inspectUrl,
   scanChannel,
+  searchVideos,
   downloadTask,
   fetchThumbnailDataUrl,
   getPreviewStream,

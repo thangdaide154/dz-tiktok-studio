@@ -1205,6 +1205,227 @@ body {
   gap: 8px;
 }
 
+/* Build Badge */
+.build-badge {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+  line-height: 1.4;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Search Hashtag Chips */
+.tag-chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tag-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tag-chip:hover {
+  border-color: var(--accent-2);
+  color: var(--text-primary);
+}
+
+.tag-chip.active {
+  background: rgba(37, 244, 238, 0.14);
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+  font-weight: 600;
+}
+
+/* Watchlist */
+.watchlist-form-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.4fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .watchlist-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.watchlist-form-right {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.textarea-compact {
+  min-height: 86px;
+}
+
+.watchlist-config-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.watchlist-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 1fr) minmax(340px, 1.3fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .watchlist-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.watchlist-channels-list,
+.watchlist-notifs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 520px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.watchlist-channel-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.watchlist-channel-card.paused {
+  opacity: 0.65;
+}
+
+.watchlist-channel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.watchlist-channel-name {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.watchlist-channel-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.watchlist-kw-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.kw-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: rgba(254, 44, 85, 0.14);
+  color: #ff7a96;
+  border: 1px solid rgba(254, 44, 85, 0.3);
+}
+
+.kw-pill.all {
+  background: rgba(37, 244, 238, 0.1);
+  color: var(--accent-2);
+  border-color: rgba(37, 244, 238, 0.25);
+}
+
+.watchlist-notif-item {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.watchlist-notif-item.unread {
+  border-color: rgba(37, 244, 238, 0.45);
+  background: rgba(37, 244, 238, 0.05);
+}
+
+.watchlist-notif-thumb {
+  width: 56px;
+  height: 74px;
+  border-radius: 8px;
+  object-fit: cover;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: #0d0d14;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.watchlist-notif-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.watchlist-notif-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.watchlist-notif-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.watchlist-notif-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
 /* Toast */
 .toast-container {
   position: fixed;

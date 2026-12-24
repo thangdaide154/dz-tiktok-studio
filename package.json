@@ -5,8 +5,10 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "build:win": "electron-builder --win",
-    "build:portable": "electron-builder --win portable"
+    "prepare-build": "node scripts/prepareBuild.js",
+    "build:nsis": "node scripts/prepareBuild.js && electron-builder --win nsis",
+    "build:win": "node scripts/prepareBuild.js && electron-builder --win",
+    "build:portable": "node scripts/prepareBuild.js && electron-builder --win portable"
   },
   "author": "Thang Dai De",
   "license": "MIT",
@@ -67,7 +69,11 @@
       "shortcutName": "DZ Tiktok Studio",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "artifactName": "${productName} Setup ${version} (24-12-2026_v1).${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName} ${version} (24-12-2026_v1).${ext}"
     }
   }
 }
