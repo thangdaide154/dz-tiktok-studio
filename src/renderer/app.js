@@ -3,15 +3,33 @@ const state = {
   batchItems: [],
   batchSelected: new Set(),
   channelItems: [],
+  channelFilteredItems: [],
   channelSelected: new Set(),
   channelFilter: '',
+  channelPostFilter: {
+    keyword: '',
+    dateFrom: '',
+    dateTo: '',
+    minViews: 0,
+    durationRange: 'all',
+    sortBy: 'default',
+  },
   channelViewMode: 'grid', // 'grid' | 'list'
   channelDisplayLimit: 120,
   idScanItems: [],
   idScanSelected: new Set(),
   idScanViewMode: 'grid', // 'grid' | 'list'
   searchItems: [],
+  searchFilteredItems: [],
   searchSelected: new Set(),
+  searchPostFilter: {
+    keyword: '',
+    dateFrom: '',
+    dateTo: '',
+    minViews: 0,
+    durationRange: 'all',
+    sortBy: 'default',
+  },
   searchViewMode: 'grid', // 'grid' | 'list'
   searchTags: [],
   searchActiveTag: '',
@@ -374,30 +392,127 @@ function renderBatchPreview() {
   );
 }
 
+function resolveItemTimestamp(item) {
+  let unixSec = Number(item?.uploadTimestamp || item?.createTime) || 0;
+  if (!unixSec && /^\d{10,25}$/.test(String(item?.id || ''))) {
+    try {
+      const derived = Number(BigInt(item.id) >> 32n);
+      if (derived > 1400000000 && derived < 2500000000) unixSec = derived;
+    } catch (_) {}
+  }
+  return unixSec;
+}
+
+function readPreFilterFromInputs(prefix) {
+  const dateFrom = document.getElementById(`${prefix}-date-from`).value;
+  const dateTo = document.getElementById(`${prefix}-date-to`).value;
+  if (dateFrom && dateTo && dateFrom > dateTo) {
+    throw new Error('Ngày bắt đầu không thể lớn hơn ngày kết thúc');
+  }
+  const startTs = dateFrom ? Math.floor(new Date(`${dateFrom}T00:00:00`).getTime() / 1000) : 0;
+  const endTs = dateTo ? Math.floor(new Date(`${dateTo}T23:59:59.999`).getTime() / 1000) : 0;
+  const minViews = Number(document.getElementById(`${prefix}-min-views`)?.value) || 0;
+  const durationRange = document.getElementById(`${prefix}-duration`)?.value || 'all';
+  const includeKeyword = (document.getElementById(`${prefix}-keyword`)?.value || '').trim();
+  if (!startTs && !endTs && !minViews && durationRange === 'all' && !includeKeyword) {
+    return null;
+  }
+  return { startTs, endTs, minViews, durationRange, includeKeyword };
+}
+
+function resetPreFilterInputs(prefix) {
+  document.getElementById(`${prefix}-date-from`).value = '';
+  document.getElementById(`${prefix}-date-to`).value = '';
+  const mv = document.getElementById(`${prefix}-min-views`);
+  if (mv) mv.value = '0';
+  const dr = document.getElementById(`${prefix}-duration`);
+  if (dr) dr.value = 'all';
+  const kw = document.getElementById(`${prefix}-keyword`);
+  if (kw) kw.value = '';
+}
+
+function applyPostScanFilterAndSort(items, f) {
+  const kwRaw = String(f?.keyword || '').trim().toLowerCase();
+  const startTs = f?.dateFrom ? Math.floor(new Date(`${f.dateFrom}T00:00:00`).getTime() / 1000) : 0;
+  const endTs = f?.dateTo ? Math.floor(new Date(`${f.dateTo}T23:59:59.999`).getTime() / 1000) : 0;
+  const minViews = Number(f?.minViews) || 0;
+  const durRange = f?.durationRange || 'all';
+  const sortBy = f?.sortBy || 'default';
+
+  const filtered = (items || []).filter((v) => {
+    if (kwRaw) {
+      const hay = `${v.title || ''} ${v.author || ''} ${v.id || ''}`.toLowerCase();
+      const tokens = kwRaw.includes(',')
+        ? kwRaw.split(',').map((s) => s.trim()).filter(Boolean)
+        : [kwRaw];
+      if (tokens.length && !tokens.some((tk) => hay.includes(tk))) return false;
+    }
+
+    if (startTs > 0 || endTs > 0) {
+      const ts = resolveItemTimestamp(v);
+      if (!ts || ts <= 0) return false;
+      if (startTs > 0 && ts < startTs) return false;
+      if (endTs > 0 && ts > endTs) return false;
+    }
+
+    if (minViews > 0 && (Number(v.playCount) || 0) < minViews) {
+      return false;
+    }
+
+    if (durRange !== 'all') {
+      const dur = Number(v.duration) || 0;
+      if (durRange === 'short' && !(dur > 0 && dur < 30)) return false;
+      if (durRange === 'medium' && !(dur >= 30 && dur <= 60)) return false;
+      if (durRange === 'long' && !(dur > 60)) return false;
+      if (durRange === 'very_long' && !(dur > 180)) return false;
+    }
+
+    return true;
+  });
+
+  if (sortBy === 'default') return filtered;
+
+  const sorted = [...filtered];
+  if (sortBy === 'newest') {
+    sorted.sort((a, b) => resolveItemTimestamp(b) - resolveItemTimestamp(a));
+  } else if (sortBy === 'oldest') {
+    sorted.sort((a, b) => resolveItemTimestamp(a) - resolveItemTimestamp(b));
+  } else if (sortBy === 'views_desc') {
+    sorted.sort((a, b) => (Number(b.playCount) || 0) - (Number(a.playCount) || 0));
+  } else if (sortBy === 'likes_desc') {
+    sorted.sort((a, b) => (Number(b.diggCount) || 0) - (Number(a.diggCount) || 0));
+  } else if (sortBy === 'duration_desc') {
+    sorted.sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0));
+  }
+  return sorted;
+}
+
 function renderChannelResults() {
   const wrap = document.getElementById('channel-results-wrap');
   wrap.classList.remove('hidden');
-  const keyword = state.channelFilter.trim().toLowerCase();
-  const filtered = keyword
-    ? state.channelItems.filter(
-        (v) =>
-          (v.title || '').toLowerCase().includes(keyword) ||
-          (v.id || '').toLowerCase().includes(keyword)
-      )
-    : state.channelItems;
+  const filtered = applyPostScanFilterAndSort(state.channelItems, state.channelPostFilter);
+  state.channelFilteredItems = filtered;
 
-  document.getElementById('channel-result-count').textContent = filtered.length;
+  const selectedVisibleCount = filtered.filter((i) => state.channelSelected.has(i.url)).length;
+  document.getElementById('channel-result-count').textContent = String(filtered.length);
+  document.getElementById('channel-filter-count').textContent = `Hiển thị ${filtered.length} / ${state.channelItems.length}`;
   document.getElementById('btn-channel-download-selected').textContent =
-    `⬇ Tải (${state.channelSelected.size}) Video`;
+    `⬇ Tải (${selectedVisibleCount}) Video`;
 
   const visibleItems = filtered.slice(0, state.channelDisplayLimit);
   const loadMoreBar = document.getElementById('channel-load-more-bar');
   if (filtered.length > visibleItems.length) {
     loadMoreBar.classList.remove('hidden');
     document.getElementById('channel-showing-hint').textContent =
-      `Đang hiển thị ${visibleItems.length} / ${filtered.length} video (các nút Chọn tất cả & Tải vẫn áp dụng cho toàn bộ ${filtered.length} video)`;
+      `Đang hiển thị ${visibleItems.length} / ${filtered.length} video (các nút Chọn tất cả & Tải vẫn áp dụng cho toàn bộ ${filtered.length} video đang lọc)`;
   } else {
     loadMoreBar.classList.add('hidden');
+  }
+
+  if (!filtered.length) {
+    document.getElementById('channel-video-grid').innerHTML =
+      '<div class="empty-state">Không có video nào khớp bộ lọc sau khi quét.</div>';
+    return;
   }
 
   renderVideoCardGrid(
@@ -407,8 +522,9 @@ function renderChannelResults() {
     (key, checked) => {
       if (checked) state.channelSelected.add(key);
       else state.channelSelected.delete(key);
+      const nextCount = state.channelFilteredItems.filter((i) => state.channelSelected.has(i.url)).length;
       document.getElementById('btn-channel-download-selected').textContent =
-        `⬇ Tải (${state.channelSelected.size}) Video`;
+        `⬇ Tải (${nextCount}) Video`;
     },
     state.channelViewMode,
     async (item) => {
@@ -480,22 +596,34 @@ function renderIdScanResults() {
 function renderSearchResults() {
   const wrap = document.getElementById('search-results-wrap');
   if (!state.searchItems.length) {
+    state.searchFilteredItems = [];
     wrap.classList.add('hidden');
     return;
   }
   wrap.classList.remove('hidden');
 
-  const btnDl = document.getElementById('btn-search-download-selected');
-  btnDl.textContent = `⬇ Tải (${state.searchSelected.size}) Video`;
+  const filtered = applyPostScanFilterAndSort(state.searchItems, state.searchPostFilter);
+  state.searchFilteredItems = filtered;
+
+  const selectedVisibleCount = filtered.filter((i) => state.searchSelected.has(i.url)).length;
+  document.getElementById('search-filter-count').textContent = `Hiển thị ${filtered.length} / ${state.searchItems.length}`;
+  document.getElementById('btn-search-download-selected').textContent = `⬇ Tải (${selectedVisibleCount}) Video`;
+
+  if (!filtered.length) {
+    document.getElementById('search-video-grid').innerHTML =
+      '<div class="empty-state">Không có video nào khớp bộ lọc sau khi quét.</div>';
+    return;
+  }
 
   renderVideoCardGrid(
     'search-video-grid',
-    state.searchItems,
+    filtered,
     state.searchSelected,
-    (key) => {
-      if (state.searchSelected.has(key)) state.searchSelected.delete(key);
-      else state.searchSelected.add(key);
-      renderSearchResults();
+    (key, checked) => {
+      if (checked) state.searchSelected.add(key);
+      else state.searchSelected.delete(key);
+      const nextCount = state.searchFilteredItems.filter((i) => state.searchSelected.has(i.url)).length;
+      document.getElementById('btn-search-download-selected').textContent = `⬇ Tải (${nextCount}) Video`;
     },
     state.searchViewMode,
     async (item) => {
@@ -1310,24 +1438,54 @@ async function init() {
   });
 
   // --- TAB 2: CHANNEL SCANNER ---
+  const resetChannelPostFilter = () => {
+    state.channelPostFilter = {
+      keyword: '',
+      dateFrom: '',
+      dateTo: '',
+      minViews: 0,
+      durationRange: 'all',
+      sortBy: 'default',
+    };
+    document.getElementById('channel-filter').value = '';
+    document.getElementById('channel-post-date-from').value = '';
+    document.getElementById('channel-post-date-to').value = '';
+    document.getElementById('channel-post-min-views').value = '0';
+    document.getElementById('channel-post-duration').value = 'all';
+    document.getElementById('channel-post-sort').value = 'default';
+  };
+
   document.getElementById('btn-channel-clear-dates').addEventListener('click', () => {
     document.getElementById('channel-date-from').value = '';
     document.getElementById('channel-date-to').value = '';
+    document.getElementById('channel-pre-min-views').value = '0';
+    document.getElementById('channel-pre-duration').value = 'all';
+    document.getElementById('channel-pre-keyword').value = '';
   });
 
   document.getElementById('btn-scan-channel').addEventListener('click', async () => {
     const input = document.getElementById('channel-input').value.trim();
     const limit = Number(document.getElementById('channel-limit').value);
-    const dateFrom = document.getElementById('channel-date-from').value;
-    const dateTo = document.getElementById('channel-date-to').value;
     if (!input) return showToast('Vui lòng nhập @username hoặc link kênh TikTok', 'error');
-    if (dateFrom && dateTo && dateFrom > dateTo) {
-      return showToast('Ngày bắt đầu không thể lớn hơn ngày kết thúc', 'error');
-    }
 
-    const startTs = dateFrom ? Math.floor(new Date(`${dateFrom}T00:00:00`).getTime() / 1000) : 0;
-    const endTs = dateTo ? Math.floor(new Date(`${dateTo}T23:59:59.999`).getTime() / 1000) : 0;
-    const dateFilter = startTs || endTs ? { startTs, endTs } : null;
+    let preFilter = null;
+    try {
+      const df = document.getElementById('channel-date-from').value;
+      const dt = document.getElementById('channel-date-to').value;
+      if (df && dt && df > dt) {
+        return showToast('Ngày bắt đầu không thể lớn hơn ngày kết thúc', 'error');
+      }
+      const startTs = df ? Math.floor(new Date(`${df}T00:00:00`).getTime() / 1000) : 0;
+      const endTs = dt ? Math.floor(new Date(`${dt}T23:59:59.999`).getTime() / 1000) : 0;
+      const minViews = Number(document.getElementById('channel-pre-min-views').value) || 0;
+      const durationRange = document.getElementById('channel-pre-duration').value || 'all';
+      const includeKeyword = document.getElementById('channel-pre-keyword').value.trim();
+      if (startTs || endTs || minViews || durationRange !== 'all' || includeKeyword) {
+        preFilter = { startTs, endTs, minViews, durationRange, includeKeyword };
+      }
+    } catch (err) {
+      return showToast(err.message, 'error');
+    }
 
     const btn = document.getElementById('btn-scan-channel');
     const statusEl = document.getElementById('scan-status');
@@ -1338,12 +1496,12 @@ async function init() {
     statusEl.classList.remove('hidden');
 
     try {
-      const res = await window.api.scanChannel({ input, limit, dateFilter });
+      const res = await window.api.scanChannel({ input, limit, preFilter });
       state.channelItems = res.videos || [];
       state.channelSelected = new Set(state.channelItems.map((v) => v.url));
       state.channelFilter = '';
       state.channelDisplayLimit = 120;
-      document.getElementById('channel-filter').value = '';
+      resetChannelPostFilter();
       document.getElementById('channel-result-name').textContent = `@${res.username}`;
       document.getElementById('channel-engine-badge').textContent = `Nguồn: ${res.engine}`;
       if (res.emptyReason) {
@@ -1398,8 +1556,27 @@ async function init() {
     });
   });
 
-  document.getElementById('channel-filter').addEventListener('input', (e) => {
-    state.channelFilter = e.target.value;
+  const syncChannelPostFilter = () => {
+    state.channelPostFilter = {
+      keyword: document.getElementById('channel-filter').value,
+      dateFrom: document.getElementById('channel-post-date-from').value,
+      dateTo: document.getElementById('channel-post-date-to').value,
+      minViews: Number(document.getElementById('channel-post-min-views').value) || 0,
+      durationRange: document.getElementById('channel-post-duration').value || 'all',
+      sortBy: document.getElementById('channel-post-sort').value || 'default',
+    };
+    state.channelDisplayLimit = 120;
+    renderChannelResults();
+  };
+
+  document.getElementById('channel-filter').addEventListener('input', syncChannelPostFilter);
+  document.getElementById('channel-post-date-from').addEventListener('change', syncChannelPostFilter);
+  document.getElementById('channel-post-date-to').addEventListener('change', syncChannelPostFilter);
+  document.getElementById('channel-post-min-views').addEventListener('change', syncChannelPostFilter);
+  document.getElementById('channel-post-duration').addEventListener('change', syncChannelPostFilter);
+  document.getElementById('channel-post-sort').addEventListener('change', syncChannelPostFilter);
+  document.getElementById('btn-channel-post-reset').addEventListener('click', () => {
+    resetChannelPostFilter();
     state.channelDisplayLimit = 120;
     renderChannelResults();
   });
@@ -1410,22 +1587,22 @@ async function init() {
   });
 
   document.getElementById('btn-channel-show-all').addEventListener('click', () => {
-    state.channelDisplayLimit = Math.max(state.channelItems.length, 10000);
+    state.channelDisplayLimit = Math.max(state.channelFilteredItems.length, 10000);
     renderChannelResults();
   });
 
   document.getElementById('btn-channel-select-all').addEventListener('click', () => {
-    state.channelSelected = new Set(state.channelItems.map((i) => i.url));
+    state.channelFilteredItems.forEach((i) => state.channelSelected.add(i.url));
     renderChannelResults();
   });
 
   document.getElementById('btn-channel-deselect-all').addEventListener('click', () => {
-    state.channelSelected.clear();
+    state.channelFilteredItems.forEach((i) => state.channelSelected.delete(i.url));
     renderChannelResults();
   });
 
   document.getElementById('btn-channel-download-selected').addEventListener('click', async () => {
-    const selected = state.channelItems.filter((i) => state.channelSelected.has(i.url));
+    const selected = state.channelFilteredItems.filter((i) => state.channelSelected.has(i.url));
     if (!selected.length) return showToast('Chưa chọn video nào để tải', 'error');
     const downloadDir = await promptDownloadDestination(`${selected.length} video`);
     if (!downloadDir) return;
@@ -1559,6 +1736,27 @@ async function init() {
 
   // --- TAB: SEARCH VIDEOS ---
   const searchQueryInput = document.getElementById('search-query');
+  const resetSearchPostFilter = () => {
+    state.searchPostFilter = {
+      keyword: '',
+      dateFrom: '',
+      dateTo: '',
+      minViews: 0,
+      durationRange: 'all',
+      sortBy: 'default',
+    };
+    document.getElementById('search-post-keyword').value = '';
+    document.getElementById('search-post-date-from').value = '';
+    document.getElementById('search-post-date-to').value = '';
+    document.getElementById('search-post-min-views').value = '0';
+    document.getElementById('search-post-duration').value = 'all';
+    document.getElementById('search-post-sort').value = 'default';
+  };
+
+  document.getElementById('btn-search-pre-reset').addEventListener('click', () => {
+    resetPreFilterInputs('search-pre');
+  });
+
   const runSearch = async () => {
     const query = searchQueryInput.value.trim();
     const mode = document.getElementById('search-mode').value;
@@ -1568,6 +1766,13 @@ async function init() {
 
     if (!query) return showToast('Vui lòng nhập từ khóa hoặc #hashtag', 'error');
 
+    let preFilter = null;
+    try {
+      preFilter = readPreFilterFromInputs('search-pre');
+    } catch (err) {
+      return showToast(err.message, 'error');
+    }
+
     btn.disabled = true;
     btn.textContent = '⏳ Đang tìm...';
     statusEl.className = 'scan-status';
@@ -1575,11 +1780,12 @@ async function init() {
     statusEl.classList.remove('hidden');
 
     try {
-      const res = await window.api.searchVideos({ query, mode, limit });
+      const res = await window.api.searchVideos({ query, mode, limit, preFilter });
       state.searchItems = res.videos || [];
       state.searchSelected = new Set(state.searchItems.map((v) => v.url));
       state.searchTags = res.matchedTags || [];
       state.searchActiveTag = res.activeTag || '';
+      resetSearchPostFilter();
 
       document.getElementById('search-title').textContent = res.activeTag
         ? `Kết quả #${res.activeTag} (${state.searchItems.length} video)`
@@ -1590,7 +1796,8 @@ async function init() {
 
       if (!state.searchItems.length) {
         statusEl.className = 'scan-status error';
-        statusEl.textContent = `Không tìm thấy video nào khớp "${query}". Hãy thử từ khóa hoặc #hashtag khác.`;
+        statusEl.textContent =
+          res.emptyReason || `Không tìm thấy video nào khớp "${query}". Hãy thử từ khóa hoặc #hashtag khác.`;
         state.searchTags = res.matchedTags || [];
       } else {
         statusEl.className = 'scan-status success';
@@ -1608,6 +1815,29 @@ async function init() {
       btn.textContent = '🔍 Tìm Kiếm';
     }
   };
+
+  const syncSearchPostFilter = () => {
+    state.searchPostFilter = {
+      keyword: document.getElementById('search-post-keyword').value,
+      dateFrom: document.getElementById('search-post-date-from').value,
+      dateTo: document.getElementById('search-post-date-to').value,
+      minViews: Number(document.getElementById('search-post-min-views').value) || 0,
+      durationRange: document.getElementById('search-post-duration').value || 'all',
+      sortBy: document.getElementById('search-post-sort').value || 'default',
+    };
+    renderSearchResults();
+  };
+
+  document.getElementById('search-post-keyword').addEventListener('input', syncSearchPostFilter);
+  document.getElementById('search-post-date-from').addEventListener('change', syncSearchPostFilter);
+  document.getElementById('search-post-date-to').addEventListener('change', syncSearchPostFilter);
+  document.getElementById('search-post-min-views').addEventListener('change', syncSearchPostFilter);
+  document.getElementById('search-post-duration').addEventListener('change', syncSearchPostFilter);
+  document.getElementById('search-post-sort').addEventListener('change', syncSearchPostFilter);
+  document.getElementById('btn-search-post-reset').addEventListener('click', () => {
+    resetSearchPostFilter();
+    renderSearchResults();
+  });
 
   document.getElementById('btn-search-videos').addEventListener('click', runSearch);
   searchQueryInput.addEventListener('keydown', (e) => {
@@ -1628,17 +1858,17 @@ async function init() {
   });
 
   document.getElementById('btn-search-select-all').addEventListener('click', () => {
-    state.searchSelected = new Set(state.searchItems.map((i) => i.url));
+    state.searchFilteredItems.forEach((i) => state.searchSelected.add(i.url));
     renderSearchResults();
   });
 
   document.getElementById('btn-search-deselect-all').addEventListener('click', () => {
-    state.searchSelected.clear();
+    state.searchFilteredItems.forEach((i) => state.searchSelected.delete(i.url));
     renderSearchResults();
   });
 
   document.getElementById('btn-search-download-selected').addEventListener('click', async () => {
-    const selected = state.searchItems.filter((i) => state.searchSelected.has(i.url));
+    const selected = state.searchFilteredItems.filter((i) => state.searchSelected.has(i.url));
     if (!selected.length) return showToast('Chưa chọn video nào để tải', 'error');
     const downloadDir = await promptDownloadDestination(`${selected.length} video`);
     if (!downloadDir) return;

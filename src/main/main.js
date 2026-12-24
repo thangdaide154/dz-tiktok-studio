@@ -167,7 +167,7 @@ function registerIpc() {
     return { count, errors };
   });
 
-  ipcMain.handle('tiktok:scanChannel', async (_event, { input, limit, dateFilter }) => {
+  ipcMain.handle('tiktok:scanChannel', async (_event, { input, limit, dateFilter, preFilter }) => {
     const settings = settingsStore.loadSettings();
     return await tiktokService.scanChannel(
       input,
@@ -178,7 +178,7 @@ function registerIpc() {
           mainWindow.webContents.send('scan:progress', msg);
         }
       },
-      dateFilter
+      preFilter || dateFilter
     );
   });
 

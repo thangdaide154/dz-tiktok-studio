@@ -70,10 +70,10 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "runAfterFinish": true,
-      "artifactName": "${productName} Setup ${version} (24-12-2026_v1).${ext}"
+      "artifactName": "${productName} Setup ${version} (24-12-2026_v2).${ext}"
     },
     "portable": {
-      "artifactName": "${productName} ${version} (24-12-2026_v1).${ext}"
+      "artifactName": "${productName} ${version} (24-12-2026_v2).${ext}"
     }
   }
 }

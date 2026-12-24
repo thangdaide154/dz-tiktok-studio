@@ -188,17 +188,39 @@
             <button class="btn btn-primary" id="btn-scan-channel">🔎 Quét Kênh</button>
           </div>
           <div class="channel-date-bar">
-            <span class="inline-label">📅 Lọc ngày tạo:</span>
+            <span class="inline-label">🎛 Lọc trước quét:</span>
             <label class="date-field">
-              <span>Từ</span>
+              <span>📅 Từ</span>
               <input type="date" id="channel-date-from" class="input input-date" />
             </label>
             <label class="date-field">
               <span>Đến</span>
               <input type="date" id="channel-date-to" class="input input-date" />
             </label>
-            <button class="btn btn-ghost btn-sm" id="btn-channel-clear-dates" type="button">✕ Xóa ngày</button>
-            <span class="muted">(Để trống = quét tất cả các ngày)</span>
+            <select id="channel-pre-min-views" class="select select-sm" title="Lượt xem tối thiểu trước khi quét">
+              <option value="0">👁 Mọi lượt xem</option>
+              <option value="1000">👁 ≥ 1K view</option>
+              <option value="10000">👁 ≥ 10K view</option>
+              <option value="50000">👁 ≥ 50K view</option>
+              <option value="100000">👁 ≥ 100K view</option>
+              <option value="500000">👁 ≥ 500K view</option>
+              <option value="1000000">👁 ≥ 1M view</option>
+            </select>
+            <select id="channel-pre-duration" class="select select-sm" title="Thời lượng video trước khi quét">
+              <option value="all">⏱ Mọi thời lượng</option>
+              <option value="short">⏱ Ngắn (&lt; 30s)</option>
+              <option value="medium">⏱ Vừa (30s - 60s)</option>
+              <option value="long">⏱ Dài (&gt; 60s)</option>
+              <option value="very_long">⏱ Rất dài (&gt; 3 phút)</option>
+            </select>
+            <input
+              type="text"
+              id="channel-pre-keyword"
+              class="input input-sm input-filter-kw"
+              placeholder="🔑 Bắt buộc chứa từ khóa..."
+              title="Chỉ lấy video có tiêu đề chứa từ khóa này (nhiều từ cách nhau dấu phẩy)"
+            />
+            <button class="btn btn-ghost btn-sm" id="btn-channel-clear-dates" type="button">✕ Xóa lọc</button>
           </div>
           <div id="scan-status" class="scan-status hidden"></div>
         </div>
@@ -226,11 +248,48 @@
                 <option value="9">9 cột</option>
                 <option value="10">10 cột</option>
               </select>
-              <input type="text" id="channel-filter" class="input input-sm" placeholder="Lọc theo tiêu đề..." />
               <button class="btn btn-ghost btn-sm" id="btn-channel-select-all">Chọn tất cả</button>
               <button class="btn btn-ghost btn-sm" id="btn-channel-deselect-all">Bỏ chọn</button>
               <button class="btn btn-primary btn-sm" id="btn-channel-download-selected">⬇ Tải (0) Video</button>
             </div>
+          </div>
+          <div class="post-filter-bar">
+            <span class="inline-label">🔎 Lọc sau quét:</span>
+            <input type="text" id="channel-filter" class="input input-sm input-filter-kw" placeholder="Tiêu đề, ID..." />
+            <label class="date-field">
+              <span>📅 Từ</span>
+              <input type="date" id="channel-post-date-from" class="input input-date" />
+            </label>
+            <label class="date-field">
+              <span>Đến</span>
+              <input type="date" id="channel-post-date-to" class="input input-date" />
+            </label>
+            <select id="channel-post-min-views" class="select select-sm">
+              <option value="0">👁 Mọi view</option>
+              <option value="1000">👁 ≥ 1K</option>
+              <option value="10000">👁 ≥ 10K</option>
+              <option value="50000">👁 ≥ 50K</option>
+              <option value="100000">👁 ≥ 100K</option>
+              <option value="500000">👁 ≥ 500K</option>
+              <option value="1000000">👁 ≥ 1M</option>
+            </select>
+            <select id="channel-post-duration" class="select select-sm">
+              <option value="all">⏱ Mọi thời lượng</option>
+              <option value="short">⏱ &lt; 30s</option>
+              <option value="medium">⏱ 30s - 60s</option>
+              <option value="long">⏱ &gt; 60s</option>
+              <option value="very_long">⏱ &gt; 3 phút</option>
+            </select>
+            <select id="channel-post-sort" class="select select-sm">
+              <option value="default">↕ Mặc định</option>
+              <option value="newest">↕ Mới nhất</option>
+              <option value="oldest">↕ Cũ nhất</option>
+              <option value="views_desc">↕ Nhiều view nhất</option>
+              <option value="likes_desc">↕ Nhiều tim nhất</option>
+              <option value="duration_desc">↕ Dài nhất</option>
+            </select>
+            <button class="btn btn-ghost btn-sm" id="btn-channel-post-reset" type="button">✕ Xóa lọc</button>
+            <span id="channel-filter-count" class="filter-count-pill"></span>
           </div>
           <div id="channel-video-grid" class="video-grid"></div>
           <div id="channel-load-more-bar" class="load-more-bar hidden">
@@ -356,14 +415,49 @@
               <option value="200">Tối đa 200 video</option>
             </select>
             <select id="search-format" class="select select-compact">
-              <option value="2k">MP4 2K / Siêu nét (No WM)</option>
-              <option value="1080">MP4 1080p Full HD (No WM)</option>
-              <option value="720">MP4 720p HD (No WM)</option>
-              <option value="nowm">MP4 Cao nhất (No WM)</option>
+              <option value="nowm_2k">MP4 2K / Siêu nét (No WM)</option>
+              <option value="nowm_1080">MP4 1080p Full HD (No WM)</option>
+              <option value="nowm_720">MP4 720p HD (No WM)</option>
+              <option value="nowm" selected>MP4 Cao nhất (No WM)</option>
               <option value="wm">MP4 Có Logo TikTok</option>
               <option value="mp3">Chỉ âm thanh MP3</option>
             </select>
             <button class="btn btn-primary" id="btn-search-videos" type="button">🔍 Tìm Kiếm</button>
+          </div>
+          <div class="channel-date-bar">
+            <span class="inline-label">🎛 Lọc trước quét:</span>
+            <label class="date-field">
+              <span>📅 Từ</span>
+              <input type="date" id="search-pre-date-from" class="input input-date" />
+            </label>
+            <label class="date-field">
+              <span>Đến</span>
+              <input type="date" id="search-pre-date-to" class="input input-date" />
+            </label>
+            <select id="search-pre-min-views" class="select select-sm" title="Lượt xem tối thiểu trước khi quét">
+              <option value="0">👁 Mọi lượt xem</option>
+              <option value="1000">👁 ≥ 1K view</option>
+              <option value="10000">👁 ≥ 10K view</option>
+              <option value="50000">👁 ≥ 50K view</option>
+              <option value="100000">👁 ≥ 100K view</option>
+              <option value="500000">👁 ≥ 500K view</option>
+              <option value="1000000">👁 ≥ 1M view</option>
+            </select>
+            <select id="search-pre-duration" class="select select-sm" title="Thời lượng video trước khi quét">
+              <option value="all">⏱ Mọi thời lượng</option>
+              <option value="short">⏱ Ngắn (&lt; 30s)</option>
+              <option value="medium">⏱ Vừa (30s - 60s)</option>
+              <option value="long">⏱ Dài (&gt; 60s)</option>
+              <option value="very_long">⏱ Rất dài (&gt; 3 phút)</option>
+            </select>
+            <input
+              type="text"
+              id="search-pre-keyword"
+              class="input input-sm input-filter-kw"
+              placeholder="🔑 Bắt buộc chứa từ khóa..."
+              title="Chỉ giữ video có tiêu đề hoặc @kênh chứa từ khóa này"
+            />
+            <button class="btn btn-ghost btn-sm" id="btn-search-pre-reset" type="button">✕ Xóa lọc</button>
           </div>
           <div id="search-status" class="scan-status hidden"></div>
           <div id="search-tags-bar" class="tag-chips-bar hidden"></div>
@@ -396,6 +490,44 @@
               <button class="btn btn-ghost btn-sm" id="btn-search-deselect-all" type="button">Bỏ chọn</button>
               <button class="btn btn-primary btn-sm" id="btn-search-download-selected" type="button">⬇ Tải (0) Video</button>
             </div>
+          </div>
+          <div class="post-filter-bar">
+            <span class="inline-label">🔎 Lọc sau quét:</span>
+            <input type="text" id="search-post-keyword" class="input input-sm input-filter-kw" placeholder="Tiêu đề, @kênh, #tag, ID..." />
+            <label class="date-field">
+              <span>📅 Từ</span>
+              <input type="date" id="search-post-date-from" class="input input-date" />
+            </label>
+            <label class="date-field">
+              <span>Đến</span>
+              <input type="date" id="search-post-date-to" class="input input-date" />
+            </label>
+            <select id="search-post-min-views" class="select select-sm">
+              <option value="0">👁 Mọi view</option>
+              <option value="1000">👁 ≥ 1K</option>
+              <option value="10000">👁 ≥ 10K</option>
+              <option value="50000">👁 ≥ 50K</option>
+              <option value="100000">👁 ≥ 100K</option>
+              <option value="500000">👁 ≥ 500K</option>
+              <option value="1000000">👁 ≥ 1M</option>
+            </select>
+            <select id="search-post-duration" class="select select-sm">
+              <option value="all">⏱ Mọi thời lượng</option>
+              <option value="short">⏱ &lt; 30s</option>
+              <option value="medium">⏱ 30s - 60s</option>
+              <option value="long">⏱ &gt; 60s</option>
+              <option value="very_long">⏱ &gt; 3 phút</option>
+            </select>
+            <select id="search-post-sort" class="select select-sm">
+              <option value="default">↕ Mặc định</option>
+              <option value="newest">↕ Mới nhất</option>
+              <option value="oldest">↕ Cũ nhất</option>
+              <option value="views_desc">↕ Nhiều view nhất</option>
+              <option value="likes_desc">↕ Nhiều tim nhất</option>
+              <option value="duration_desc">↕ Dài nhất</option>
+            </select>
+            <button class="btn btn-ghost btn-sm" id="btn-search-post-reset" type="button">✕ Xóa lọc</button>
+            <span id="search-filter-count" class="filter-count-pill"></span>
           </div>
           <div id="search-video-grid" class="video-grid"></div>
         </div>

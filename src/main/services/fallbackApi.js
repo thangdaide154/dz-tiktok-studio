@@ -39,6 +39,67 @@ function sanitizeFileName(name) {
     .slice(0, 90);
 }
 
+function deriveTimestampFromId(videoId) {
+  if (/^\d{10,25}$/.test(String(videoId || ''))) {
+    try {
+      const ts = Number(BigInt(videoId) >> 32n);
+      if (ts > 1400000000 && ts < 2500000000) return ts;
+    } catch (_) {}
+  }
+  return 0;
+}
+
+function hasActivePreFilter(preFilter) {
+  if (!preFilter) return false;
+  return (
+    (Number(preFilter.startTs) || 0) > 0 ||
+    (Number(preFilter.endTs) || 0) > 0 ||
+    (Number(preFilter.minViews) || 0) > 0 ||
+    (preFilter.durationRange && preFilter.durationRange !== 'all') ||
+    Boolean(String(preFilter.includeKeyword || '').trim())
+  );
+}
+
+function matchesVideoPreFilter(video, preFilter) {
+  if (!preFilter || !video) return true;
+
+  const startTs = Number(preFilter.startTs) || 0;
+  const endTs = Number(preFilter.endTs) || 0;
+  if (startTs > 0 || endTs > 0) {
+    const ts = Number(video.uploadTimestamp) || deriveTimestampFromId(video.id);
+    if (!ts || ts <= 0) return false;
+    if (startTs > 0 && ts < startTs) return false;
+    if (endTs > 0 && ts > endTs) return false;
+  }
+
+  const minViews = Number(preFilter.minViews) || 0;
+  if (minViews > 0 && (Number(video.playCount) || 0) < minViews) {
+    return false;
+  }
+
+  const durRange = preFilter.durationRange || 'all';
+  if (durRange !== 'all') {
+    const dur = Number(video.duration) || 0;
+    if (durRange === 'short' && !(dur > 0 && dur < 30)) return false;
+    if (durRange === 'medium' && !(dur >= 30 && dur <= 60)) return false;
+    if (durRange === 'long' && !(dur > 60)) return false;
+    if (durRange === 'very_long' && !(dur > 180)) return false;
+  }
+
+  const rawKw = String(preFilter.includeKeyword || '').trim().toLowerCase();
+  if (rawKw) {
+    const hay = `${video.title || ''} ${video.author || ''} ${video.id || ''}`.toLowerCase();
+    const tokens = rawKw.includes(',')
+      ? rawKw.split(',').map((s) => s.trim()).filter(Boolean)
+      : [rawKw];
+    if (tokens.length > 0 && !tokens.some((tk) => hay.includes(tk))) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function normalizeTikwmUrl(rawUrl) {
   if (!rawUrl) return null;
   if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
@@ -205,14 +266,21 @@ async function searchChallenges(keywords, count = 8) {
   return Array.isArray(json.data.challenge_list) ? json.data.challenge_list : [];
 }
 
-async function fetchChallengePosts(challengeId, limit = 50, onBatch = null) {
+async function fetchChallengePosts(challengeId, limit = 50, onBatch = null, preFilter = null) {
   const collected = [];
+  const hasFilter = hasActivePreFilter(preFilter);
   let cursor = 0;
   let hasMore = true;
   let pageCount = 0;
+  let scannedTotal = 0;
+  const maxPages = hasFilter ? 25 : 20;
 
-  while (hasMore && (limit === 0 || collected.length < limit) && pageCount < 20) {
-    const count = limit > 0 ? Math.min(33, limit - collected.length) : 33;
+  while (hasMore && (limit === 0 || collected.length < limit) && pageCount < maxPages) {
+    const count = hasFilter
+      ? 33
+      : limit > 0
+        ? Math.min(33, limit - collected.length)
+        : 33;
     const endpoint = `${TIKWM_BASE}/api/challenge/posts?challenge_id=${encodeURIComponent(challengeId)}&count=${count}&cursor=${cursor}`;
     const json = await scheduleTikwmRequest(() => fetchJsonWithTimeout(endpoint, {}, 25000));
     if (!json || json.code !== 0 || !json.data) {
@@ -221,10 +289,15 @@ async function fetchChallengePosts(challengeId, limit = 50, onBatch = null) {
     }
 
     const videos = Array.isArray(json.data.videos) ? json.data.videos : [];
+    scannedTotal += videos.length;
     for (const v of videos) {
-      collected.push(mapTikwmVideo(v));
+      const mapped = mapTikwmVideo(v);
+      if (!hasFilter || matchesVideoPreFilter(mapped, preFilter)) {
+        collected.push(mapped);
+        if (limit > 0 && collected.length >= limit) break;
+      }
     }
-    if (onBatch) onBatch(collected.length);
+    if (onBatch) onBatch(collected.length, scannedTotal);
 
     hasMore = Boolean(json.data.hasMore) && videos.length > 0;
     cursor = json.data.cursor || 0;
@@ -234,13 +307,14 @@ async function fetchChallengePosts(challengeId, limit = 50, onBatch = null) {
   return limit > 0 ? collected.slice(0, limit) : collected;
 }
 
-async function searchVideosByQuery(rawQuery, { mode = 'auto', limit = 50 } = {}, onProgress = null) {
+async function searchVideosByQuery(rawQuery, { mode = 'auto', limit = 50, preFilter = null } = {}, onProgress = null) {
   const query = String(rawQuery || '').trim();
   if (!query) throw new Error('Vui lòng nhập tên video hoặc #hashtag để tìm kiếm');
 
   const isHashMode = mode === 'hashtag' || (mode === 'auto' && query.startsWith('#'));
   const cleanQuery = query.replace(/^#+/, '').trim();
   const numericLimit = Math.max(1, Number(limit) || 50);
+  const hasFilter = hasActivePreFilter(preFilter);
 
   if (isHashMode) {
     if (onProgress) onProgress(`Đang tra cứu hashtag #${cleanQuery}...`);
@@ -253,9 +327,20 @@ async function searchVideosByQuery(rawQuery, { mode = 'auto', limit = 50 } = {},
       throw new Error(`Không tìm thấy hashtag #${cleanQuery} trên TikTok`);
     }
     if (onProgress) onProgress(`Đang tải danh sách video thuộc #${info.cha_name}...`);
-    const videos = await fetchChallengePosts(info.id, numericLimit, (n) => {
-      if (onProgress) onProgress(`Đã tìm thấy ${n} video trong #${info.cha_name}...`);
-    });
+    const videos = await fetchChallengePosts(
+      info.id,
+      numericLimit,
+      (matchedCount, scannedCount) => {
+        if (onProgress) {
+          onProgress(
+            hasFilter
+              ? `Đang quét #${info.cha_name}... đã duyệt ${scannedCount} video (khớp lọc: ${matchedCount}/${numericLimit})`
+              : `Đã tìm thấy ${matchedCount} video trong #${info.cha_name}...`
+          );
+        }
+      },
+      preFilter
+    );
     if (!matchedTags.some((t) => String(t.id) === String(info.id))) {
       matchedTags = [info, ...matchedTags];
     }
@@ -265,6 +350,10 @@ async function searchVideosByQuery(rawQuery, { mode = 'auto', limit = 50 } = {},
       activeTag: info.cha_name,
       matchedTags: matchedTags.slice(0, 8),
       videos,
+      emptyReason:
+        videos.length === 0 && hasFilter
+          ? `Không có video nào trong #${info.cha_name} khớp bộ lọc trước khi quét.`
+          : '',
     };
   }
 
@@ -281,13 +370,22 @@ async function searchVideosByQuery(rawQuery, { mode = 'auto', limit = 50 } = {},
 
   const seenIds = new Set();
   const collected = [];
-  const tagsToFetch = matchedTags.slice(0, 3);
+  const tagsToFetch = matchedTags.slice(0, hasFilter ? 5 : 3);
   for (let i = 0; i < tagsToFetch.length && collected.length < numericLimit; i += 1) {
     const tag = tagsToFetch[i];
     const remain = numericLimit - collected.length;
     if (onProgress) onProgress(`Đang lấy video từ #${tag.cha_name} (${collected.length}/${numericLimit})...`);
     try {
-      const posts = await fetchChallengePosts(tag.id, Math.min(remain + 10, 40));
+      const posts = await fetchChallengePosts(
+        tag.id,
+        hasFilter ? Math.min(remain + 15, 66) : Math.min(remain + 10, 40),
+        (matchedCount, scannedCount) => {
+          if (hasFilter && onProgress) {
+            onProgress(`Đang lọc #${tag.cha_name}... đã duyệt ${scannedCount} (khớp: ${collected.length + matchedCount})`);
+          }
+        },
+        preFilter
+      );
       for (const p of posts) {
         if (p.id && !seenIds.has(p.id)) {
           seenIds.add(p.id);
@@ -310,12 +408,17 @@ async function searchVideosByQuery(rawQuery, { mode = 'auto', limit = 50 } = {},
   });
   scored.sort((a, b) => b.score - a.score || (b.v.playCount || 0) - (a.v.playCount || 0));
 
+  const finalVideos = scored.slice(0, numericLimit).map((x) => x.v);
   return {
     query,
     resolvedMode: 'keyword',
     activeTag: tagsToFetch[0]?.cha_name || cleanQuery,
     matchedTags: matchedTags.slice(0, 8),
-    videos: scored.slice(0, numericLimit).map((x) => x.v),
+    videos: finalVideos,
+    emptyReason:
+      finalVideos.length === 0 && hasFilter
+        ? `Không có video nào cho "${cleanQuery}" khớp bộ lọc trước khi quét.`
+        : '',
   };
 }
 
@@ -372,6 +475,9 @@ async function downloadDirectStream(directUrl, destPath, { signal, onProgress } 
 
 module.exports = {
   sanitizeFileName,
+  deriveTimestampFromId,
+  hasActivePreFilter,
+  matchesVideoPreFilter,
   fetchVideoInfo,
   fetchUserPosts,
   searchChallenges,

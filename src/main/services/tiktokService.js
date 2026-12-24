@@ -429,11 +429,12 @@ function matchesDateRange(uploadTimestamp, startTs, endTs) {
   return true;
 }
 
-async function scanChannel(channelInput, limit = 50, settings, onProgress = null, dateFilter = null) {
+async function scanChannel(channelInput, limit = 50, settings, onProgress = null, preFilter = null) {
   const { username, url } = normalizeChannelInput(channelInput);
-  const startTs = Number(dateFilter?.startTs) || 0;
-  const endTs = Number(dateFilter?.endTs) || 0;
+  const startTs = Number(preFilter?.startTs) || 0;
+  const endTs = Number(preFilter?.endTs) || 0;
   const hasDateFilter = startTs > 0 || endTs > 0;
+  const hasPreFilter = fallbackApi.hasActivePreFilter(preFilter);
 
   const args = [
     '--lazy-playlist',
@@ -447,7 +448,7 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
   ];
 
   const numericLimit = Number(limit) || 0;
-  if (!hasDateFilter && numericLimit > 0) {
+  if (!hasPreFilter && numericLimit > 0) {
     args.push('--playlist-end', String(numericLimit));
   }
   args.push(url);
@@ -463,7 +464,7 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
       onEntry: (count, rawEntry) => {
         const mapped = mapYtdlpEntry(rawEntry, username);
         if (mapped && mapped.url) {
-          if (matchesDateRange(mapped.uploadTimestamp, startTs, endTs)) {
+          if (!hasPreFilter || fallbackApi.matchesVideoPreFilter(mapped, preFilter)) {
             matchedVideos.push(mapped);
             if (numericLimit > 0 && matchedVideos.length >= numericLimit) {
               return false;
@@ -485,8 +486,8 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
 
         if (onProgress && (count === 1 || count % 25 === 0)) {
           onProgress(
-            hasDateFilter
-              ? `Đang quét kênh @${username}... đã duyệt ${count} video (khớp ngày: ${matchedVideos.length})`
+            hasPreFilter
+              ? `Đang quét kênh @${username}... đã duyệt ${count} video (khớp bộ lọc: ${matchedVideos.length})`
               : `Đang quét kênh @${username}... đã lấy ${count} video`
           );
         }
@@ -503,13 +504,13 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
       };
     }
 
-    if (entries.length > 0 && hasDateFilter) {
+    if (entries.length > 0 && hasPreFilter) {
       return {
         username,
         engine: 'yt-dlp',
         partialError: null,
         videos: [],
-        emptyReason: 'Không có video nào nằm trong khoảng ngày tạo đã chọn.',
+        emptyReason: 'Không có video nào khớp bộ lọc trước khi quét.',
       };
     }
 
@@ -522,16 +523,18 @@ async function scanChannel(channelInput, limit = 50, settings, onProgress = null
       onProgress(`yt-dlp gặp trở ngại (${ytdlpErr.message.slice(0, 60)}), chuyển sang Fallback API...`);
     }
     try {
-      const rawVideos = await fallbackApi.fetchUserPosts(username, hasDateFilter ? 0 : numericLimit, (count) => {
+      const rawVideos = await fallbackApi.fetchUserPosts(username, hasPreFilter ? 0 : numericLimit, (count) => {
         if (onProgress) onProgress(`Đang quét qua Fallback API... đã thấy ${count} video`);
       });
-      const filtered = hasDateFilter
-        ? rawVideos.filter((v) => matchesDateRange(v.uploadTimestamp, startTs, endTs))
+      const filtered = hasPreFilter
+        ? rawVideos.filter((v) => fallbackApi.matchesVideoPreFilter(v, preFilter))
         : rawVideos;
       return {
         username,
         engine: 'tikwm',
         videos: numericLimit > 0 ? filtered.slice(0, numericLimit) : filtered,
+        emptyReason:
+          filtered.length === 0 && hasPreFilter ? 'Không có video nào khớp bộ lọc trước khi quét.' : undefined,
       };
     } catch (fallbackErr) {
       throw new Error(`yt-dlp: ${ytdlpErr.message.slice(0, 120)} | Fallback API: ${fallbackErr.message}`);
@@ -961,8 +964,8 @@ async function getPreviewStream(videoUrl, settings) {
   return result;
 }
 
-async function searchVideos({ query, mode = 'auto', limit = 50 }, onProgress = null) {
-  return await fallbackApi.searchVideosByQuery(query, { mode, limit }, onProgress);
+async function searchVideos({ query, mode = 'auto', limit = 50, preFilter = null }, onProgress = null) {
+  return await fallbackApi.searchVideosByQuery(query, { mode, limit, preFilter }, onProgress);
 }
 
 module.exports = {
